@@ -1,6 +1,6 @@
 //! `agent-memoryd` — 共享记忆库 daemon.
 //!
-//!   agent-memoryd serve  --data-dir D [--surreal-bin PATH] [--env-file .env] [--outbox [PATH]] [--ui-dir PATH] [--installer PATH] [--model-provider api|self-hosted] [--embed-url U] [--rerank-url U] [--port 8765] [--prompt-variant zh|en] [--no-reranker]
+//!   agent-memoryd serve  --data-dir D [--surreal-bin PATH | --surreal-url URL --surreal-password-file PATH] [--env-file .env] [--outbox [PATH]] [--ui-dir PATH] [--installer PATH] [--model-provider api|self-hosted] [--embed-url U] [--rerank-url U] [--port 8765] [--prompt-variant zh|en] [--no-reranker]
 //!   agent-memoryd mcp    [--url http://127.0.0.1:8765] [--platform claude-code]   (stdio MCP shim, 10 tools)
 //!   agent-memoryd hook   capture | codex-notify | recall ...   (commands agent hosts run as hooks)
 //!   agent-memoryd outbox status | drain | enqueue ...           (local dialogue outbox)
@@ -39,6 +39,22 @@ enum Cmd {
         /// [default: `surreal` on PATH]
         #[arg(long, env = "MEMORY_SURREAL_BIN", value_name = "PATH")]
         surreal_bin: Option<PathBuf>,
+        /// A SurrealDB 3.x server that is already running (http://127.0.0.1:8000) to use instead of
+        /// starting `surreal`; the store lives in its own namespace and database there
+        #[arg(long, env = "MEMORY_SURREAL_URL", value_name = "URL")]
+        surreal_url: Option<String>,
+        /// Root user to sign in to --surreal-url with [default: root]
+        #[arg(long, env = "MEMORY_SURREAL_USER", value_name = "USER")]
+        surreal_user: Option<String>,
+        /// File holding that user's password (required with --surreal-url)
+        #[arg(long, env = "MEMORY_SURREAL_PASSWORD_FILE", value_name = "PATH")]
+        surreal_password_file: Option<PathBuf>,
+        /// Namespace of the store on --surreal-url [default: memory]
+        #[arg(long, env = "MEMORY_SURREAL_NAMESPACE", value_name = "NAME")]
+        surreal_namespace: Option<String>,
+        /// Database of the store on --surreal-url [default: main]
+        #[arg(long, env = "MEMORY_SURREAL_DATABASE", value_name = "NAME")]
+        surreal_database: Option<String>,
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
         #[arg(long, default_value_t = 8765)]
@@ -82,8 +98,8 @@ enum Cmd {
         #[arg(long, env = "LOG_LEVEL", default_value = "info")]
         log_level: String,
         /// Read QWEN_API_KEY, QWEN_BASE_URL, LLM_MODEL, MEMORY_STRATEGY and the MEMORY_MODEL_*,
-        /// MEMORY_EMBED_* and MEMORY_RERANK_* settings from this dotenv file as data; a non-empty
-        /// environment variable takes precedence
+        /// MEMORY_EMBED_*, MEMORY_RERANK_* and MEMORY_SURREAL_* (except MEMORY_SURREAL_BIN) settings
+        /// from this dotenv file as data; a non-empty environment variable takes precedence
         #[arg(long, value_name = "PATH")]
         env_file: Option<PathBuf>,
         /// Upload captured dialogue from this outbox (default path when given without one)
@@ -238,6 +254,11 @@ fn main() -> anyhow::Result<()> {
             Cmd::Serve {
                 data_dir,
                 surreal_bin,
+                surreal_url,
+                surreal_user,
+                surreal_password_file,
+                surreal_namespace,
+                surreal_database,
                 host,
                 port,
                 prompt_variant,
@@ -297,6 +318,21 @@ fn main() -> anyhow::Result<()> {
                 }
                 // Empty values (an unset `.env` template line) leave the JSON/default value in place.
                 let given = |v: Option<String>| v.filter(|v| !v.trim().is_empty());
+                if let Some(url) = given(surreal_url) {
+                    cfg.surreal_url = Some(url);
+                }
+                if let Some(user) = given(surreal_user) {
+                    cfg.surreal_user = user;
+                }
+                if let Some(file) = surreal_password_file.filter(|p| !p.as_os_str().is_empty()) {
+                    cfg.surreal_password_file = Some(file);
+                }
+                if let Some(name) = given(surreal_namespace) {
+                    cfg.surreal_namespace = name;
+                }
+                if let Some(name) = given(surreal_database) {
+                    cfg.surreal_database = name;
+                }
                 if let Some(provider) = given(model_provider) {
                     cfg.model_provider = serde_json::from_value(serde_json::json!(provider))?;
                 }

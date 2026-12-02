@@ -85,7 +85,7 @@ impl Engine {
                 let t = Arc::new(
                     Instance::open(
                         &self.cfg.data_dir,
-                        &self.cfg.surreal_bin,
+                        &super::instance::surreal(&self.cfg)?,
                         self.models.dim,
                         self.algorithm.schema(),
                     )

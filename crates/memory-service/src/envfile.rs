@@ -1,10 +1,10 @@
-//! `serve --env-file`: provider settings from a local dotenv file, read as data (no shell
+//! `serve --env-file`: provider and SurrealDB settings from a local dotenv file, read as data (no shell
 //! evaluation) under the rules of `scripts/serve.py`. A non-empty environment variable wins.
 use anyhow::{Context, Result};
 use std::path::Path;
 
 /// The only keys read; anything else in the file is ignored.
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 15] = [
     "QWEN_API_KEY",
     "QWEN_BASE_URL",
     "LLM_MODEL",
@@ -15,6 +15,11 @@ pub const KEYS: [&str; 10] = [
     "MEMORY_RERANK_URL",
     "MEMORY_EMBED_MODEL",
     "MEMORY_RERANK_MODEL",
+    "MEMORY_SURREAL_URL",
+    "MEMORY_SURREAL_USER",
+    "MEMORY_SURREAL_PASSWORD_FILE",
+    "MEMORY_SURREAL_NAMESPACE",
+    "MEMORY_SURREAL_DATABASE",
 ];
 
 /// (key, value) settings in `text`: the first non-empty value of each key, else its last empty one.

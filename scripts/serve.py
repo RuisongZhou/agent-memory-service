@@ -8,7 +8,8 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent
 DOTENV_KEYS = ('QWEN_API_KEY', 'QWEN_BASE_URL', 'LLM_MODEL', 'MEMORY_STRATEGY', 'MEMORY_MODEL_PROVIDER',
                'MEMORY_MODEL_API_KEY', 'MEMORY_EMBED_URL', 'MEMORY_RERANK_URL', 'MEMORY_EMBED_MODEL',
-               'MEMORY_RERANK_MODEL')
+               'MEMORY_RERANK_MODEL', 'MEMORY_SURREAL_URL', 'MEMORY_SURREAL_USER', 'MEMORY_SURREAL_PASSWORD_FILE',
+               'MEMORY_SURREAL_NAMESPACE', 'MEMORY_SURREAL_DATABASE')
 
 def main():
     parser = argparse.ArgumentParser()

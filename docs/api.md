@@ -418,8 +418,8 @@ and `agent-memoryd serve --help`. JSON keys use camelCase; unknown fields and in
 before model connections or stores open. [ServiceConfig](../crates/memory-config/src/lib.rs) defines the fields.
 
 The daemon given `--env-file PATH`, and the Python launcher for the checkout's `.env`, read only `QWEN_API_KEY`, `QWEN_BASE_URL`,
-`LLM_MODEL`, `MEMORY_STRATEGY` and the `MEMORY_MODEL_*`, `MEMORY_EMBED_*` and `MEMORY_RERANK_*` variables
-below from `.env`; nonempty exported values take precedence. Both parse data, never shell code, and the
+`LLM_MODEL`, `MEMORY_STRATEGY` and the `MEMORY_MODEL_*`, `MEMORY_EMBED_*`, `MEMORY_RERANK_*` and
+`MEMORY_SURREAL_*` variables below (not `MEMORY_SURREAL_BIN`) from `.env`; nonempty exported values take precedence. Both parse data, never shell code, and the
 daemon logs key names only. Without `--env-file`, direct daemon launches do not load `.env`; export all
 needed variables explicitly. The provider must support the service's
 OpenAI-compatible chat-completions/JSON contract and `enable_thinking:false`.
@@ -428,6 +428,9 @@ OpenAI-compatible chat-completions/JSON contract and `enable_thinking:false`.
 |---|---|---|
 | Data root | `--data-dir` / `MEMORY_DATA_DIR` | `./memory-data`; `service install` defaults to `~/.local/share/agent-memory-service/mem0`, the Python launcher to checkout `daemon-data` |
 | SurrealDB executable | `--surreal-bin` / `MEMORY_SURREAL_BIN` (JSON `surrealBin`) | `surreal` on PATH; the daemon starts it on `<data root>/store/db` ([install SurrealDB](deployment.md#install-surrealdb)); `service install` records an absolute path |
+| Running SurrealDB server | `--surreal-url` / `MEMORY_SURREAL_URL` (JSON `surrealUrl`) | Unset: the daemon starts `surreal` as above. An `http(s)://host:port` URL without a trailing slash: the store uses that SurrealDB 3.2+ 3.x server instead and neither starts nor stops it ([use a running SurrealDB server](deployment.md#use-a-running-surrealdb-server)) |
+| Its user and password | `--surreal-user` / `MEMORY_SURREAL_USER`, `--surreal-password-file` / `MEMORY_SURREAL_PASSWORD_FILE` (JSON `surrealUser`, `surrealPasswordFile`) | `root`; the password file is required with a URL and read at startup (one line, the trailing newline dropped) |
+| Its namespace and database | `--surreal-namespace` / `MEMORY_SURREAL_NAMESPACE`, `--surreal-database` / `MEMORY_SURREAL_DATABASE` (JSON `surrealNamespace`, `surrealDatabase`) | `memory` and `main`, as on a started server; letters, digits and `_` only |
 | Retrieval-model provider | `--model-provider` / `MEMORY_MODEL_PROVIDER` | `api`; `self-hosted` uses [your own llama-server](self-hosted-models.md) |
 | Retrieval-model API key | `MEMORY_MODEL_API_KEY` (environment only) | Falls back to `QWEN_API_KEY`; required for `api` |
 | Embedding base URL | `--embed-url` / `MEMORY_EMBED_URL` | `api`: `https://maas.qianwenaiapi.com/compatible-mode/v1` (`/embeddings`); `self-hosted`: `http://127.0.0.1:8081` |

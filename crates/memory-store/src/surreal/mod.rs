@@ -13,7 +13,7 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use reqwest::StatusCode;
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -35,12 +35,112 @@ const RETRYABLE: &str = "This transaction can be retried";
 /// Sends of one transaction that keeps losing write conflicts, the first included.
 const TRANSACTION_ATTEMPTS: u64 = 5;
 
+/// Where the store's SurrealDB runs.
+pub enum Surreal {
+    /// Start this `surreal` executable (a bare name is looked up on PATH) on the store's own
+    /// SurrealKV datastore, `<root>/db`, and stop it with the store.
+    Start(PathBuf),
+    /// Use a SurrealDB server that is already running, such as one a host runs as a shared system
+    /// service, in a namespace and database of the store's own. The store neither starts nor stops it,
+    /// and its data lives in that server's datastore.
+    Connect(Remote),
+}
+
+/// An already-running SurrealDB server and how the store signs in to it. The caller validates the
+/// fields (`ServiceConfig::validate`): an http(s) URL without a trailing slash, and namespace and
+/// database names of letters, digits and `_`.
+#[derive(Clone)]
+pub struct Remote {
+    pub url: String,
+    /// A root user of the server, and its password.
+    pub user: String,
+    pub password: String,
+    pub namespace: String,
+    pub database: String,
+}
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Remote")
+            .field("url", &self.url)
+            .field("user", &self.user)
+            .field("namespace", &self.namespace)
+            .field("database", &self.database)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The server behind an open store.
+enum Server {
+    Owned(server::Server),
+    /// An already-running server, by its URL.
+    Remote(String),
+}
+
+/// How often a remote server's `/health` is read, and how many failures in a row mean it is gone.
+const REMOTE_POLL: Duration = Duration::from_secs(5);
+const REMOTE_FAILURES: u32 = 3;
+
+/// Whether a server's `/version` ("surrealdb-3.3.5") is a release the store runs on: 3.2 up to the next major.
+fn supported_version(text: &str) -> bool {
+    let word = text.trim();
+    let word = word.strip_prefix("surrealdb-").unwrap_or(word);
+    let mut parts = word.split(['.', '-', '+']).map(|p| p.parse::<u64>().ok());
+    matches!((parts.next().flatten(), parts.next().flatten()), (Some(3), Some(minor)) if minor >= 2)
+}
+
+/// Refuse a remote server outside the supported releases before touching its data.
+async fn check_remote_version(http: &reqwest::Client, url: &str) -> Result<()> {
+    let text = http
+        .get(format!("{url}/version"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .with_context(|| format!("the SurrealDB server at {url} does not answer"))?
+        .text()
+        .await?;
+    ensure!(
+        supported_version(&text),
+        "the SurrealDB server at {url} is {}; the store needs SurrealDB 3.2 or a later 3.x",
+        text.trim()
+    );
+    Ok(())
+}
+
+/// Completes once the remote server has failed `/health` `REMOTE_FAILURES` times in a row.
+async fn remote_exited(url: &str) -> String {
+    let http = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(REMOTE_POLL)
+        .build()
+    {
+        Ok(http) => http,
+        Err(e) => return format!("cannot watch the SurrealDB server at {url}: {e}"),
+    };
+    let mut failures = 0;
+    loop {
+        tokio::time::sleep(REMOTE_POLL).await;
+        let ok = http
+            .get(format!("{url}/health"))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        failures = if ok { 0 } else { failures + 1 };
+        if failures == REMOTE_FAILURES {
+            return format!("the SurrealDB server at {url} stopped answering /health");
+        }
+    }
+}
+
 /// A SurrealDB server on the store's datastore and a client signed in to it as root.
 pub struct Database {
-    server: server::Server,
+    server: Server,
     http: reqwest::Client,
     rpc: String,
+    user: String,
     password: String,
+    namespace: String,
+    database: String,
     token: tokio::sync::Mutex<Option<(String, SystemTime)>>,
     ids: AtomicU64,
     /// Held while the store is open: one daemon per datastore.
@@ -51,42 +151,81 @@ pub struct Database {
 pub struct Response(Vec<Option<std::result::Result<Value, String>>>);
 
 impl Database {
-    /// Start `surreal` on `root/db` and sign in. `root` also holds the datastore's root password
-    /// (`db.password`, created with the datastore) and the lock that keeps a second daemon out
-    /// (`db.lock`). A datastore without a root user, such as one written by an earlier embedded
-    /// version, gets one with that password when its server first starts.
-    pub async fn open(root: &Path, surreal: &Path) -> Result<Self> {
+    /// Start `surreal` on `root/db`, or connect to a running server, and sign in. `root` holds the lock
+    /// that keeps a second daemon out (`db.lock`) and, for a started server, the datastore's root
+    /// password (`db.password`, created with the datastore). A datastore without a root user, such as
+    /// one written by an earlier embedded version, gets one with that password when its server first
+    /// starts.
+    pub async fn open(root: &Path, surreal: &Surreal) -> Result<Self> {
         std::fs::create_dir_all(root)
             .with_context(|| format!("cannot create {}", root.display()))?;
         let root = std::path::absolute(root)?;
         let lock = lock(&root.join("db.lock"))?;
-        let password = password(&root.join("db.password"))?;
-        let server = server::Server::start(surreal, &root.join("db"), &password).await?;
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(5))
+            .build()?;
+        let (server, url, user, password, namespace, database) = match surreal {
+            Surreal::Start(program) => {
+                let password = password(&root.join("db.password"))?;
+                let server = server::Server::start(program, &root.join("db"), &password).await?;
+                let url = server.url.clone();
+                let names = (NAMESPACE.to_string(), DATABASE.to_string());
+                (
+                    Server::Owned(server),
+                    url,
+                    USER.to_string(),
+                    password,
+                    names.0,
+                    names.1,
+                )
+            }
+            Surreal::Connect(remote) => {
+                check_remote_version(&http, &remote.url).await?;
+                tracing::info!(url = %remote.url, namespace = %remote.namespace,
+                    database = %remote.database, "using a running SurrealDB server");
+                (
+                    Server::Remote(remote.url.clone()),
+                    remote.url.clone(),
+                    remote.user.clone(),
+                    remote.password.clone(),
+                    remote.namespace.clone(),
+                    remote.database.clone(),
+                )
+            }
+        };
         let db = Self {
-            rpc: format!("{}/rpc", server.url),
+            rpc: format!("{url}/rpc"),
             server,
-            http: reqwest::Client::builder()
-                .no_proxy()
-                .connect_timeout(Duration::from_secs(5))
-                .build()?,
+            http,
+            user,
             password,
+            namespace,
+            database,
             token: tokio::sync::Mutex::new(None),
             ids: AtomicU64::new(1),
             _lock: lock,
         };
-        db.token(true).await.with_context(|| {
-            format!(
+        db.token(true).await.with_context(|| match &db.server {
+            Server::Owned(_) => format!(
                 "cannot sign in to SurrealDB as root with the password in {}; restore that file from \
                  the backup of this data directory",
                 root.join("db.password").display()
-            )
+            ),
+            Server::Remote(url) => format!(
+                "cannot sign in to the SurrealDB server at {url} as {} with the password given",
+                db.user
+            ),
         })?;
         // Requests select the namespace and database by header; only `USE` creates them in a new
         // datastore, as the SDK's `use_ns`/`use_db` did.
-        db.query(&format!("USE NS {NAMESPACE} DB {DATABASE}"), vec![])
-            .await?
-            .check()
-            .context("select the store's namespace and database")?;
+        db.query(
+            &format!("USE NS {} DB {}", db.namespace, db.database),
+            vec![],
+        )
+        .await?
+        .check()
+        .context("select the store's namespace and database")?;
         Ok(db)
     }
 
@@ -148,12 +287,17 @@ impl Database {
 
     /// Stop the server and wait until it has released the datastore.
     pub async fn shutdown(&self) {
-        self.server.stop().await;
+        if let Server::Owned(server) = &self.server {
+            server.stop().await;
+        }
     }
 
     /// Completes once the server has exited, with how it exited.
     pub async fn exited(&self) -> String {
-        self.server.exited().await
+        match &self.server {
+            Server::Owned(server) => server.exited().await,
+            Server::Remote(url) => remote_exited(url).await,
+        }
     }
 
     /// The root token, signing in when there is none, it is old or `renew` asks for a new one.
@@ -168,7 +312,7 @@ impl Database {
             }
         }
         let credentials = Cbor::Map(vec![
-            (cbor::text("user"), cbor::text(USER)),
+            (cbor::text("user"), cbor::text(&self.user)),
             (cbor::text("pass"), cbor::text(&self.password)),
         ]);
         let body = Bytes::from(request(
@@ -195,8 +339,8 @@ impl Database {
             .post(&self.rpc)
             .header(CONTENT_TYPE, CBOR)
             .header(ACCEPT, CBOR)
-            .header("surreal-ns", NAMESPACE)
-            .header("surreal-db", DATABASE)
+            .header("surreal-ns", &self.namespace)
+            .header("surreal-db", &self.database)
             .body(body);
         if let Some(token) = token {
             request = request.bearer_auth(token);
@@ -407,10 +551,81 @@ mod tests {
         assert!(!response(&[Ok("done")]).lost_write_conflict());
     }
 
+    #[test]
+    fn only_surrealdb_3_2_and_later_3_x_releases_are_supported() {
+        assert!(supported_version("surrealdb-3.3.5"));
+        assert!(supported_version("surrealdb-3.2.0-beta.1\n"));
+        assert!(supported_version("3.10.0"));
+        assert!(!supported_version("surrealdb-3.1.9"));
+        assert!(!supported_version("surrealdb-2.3.0"));
+        assert!(!supported_version("surrealdb-4.0.0"));
+        assert!(!supported_version("not a version"));
+    }
+
+    #[test]
+    fn a_remote_server_is_debugged_without_its_password() {
+        let remote = Remote {
+            url: "http://127.0.0.1:8000".into(),
+            user: "root".into(),
+            password: "secret-password".into(),
+            namespace: "memory".into(),
+            database: "main".into(),
+        };
+        let shown = format!("{remote:?}");
+        assert!(shown.contains("127.0.0.1:8000") && !shown.contains("secret-password"));
+    }
+
+    #[tokio::test]
+    async fn a_store_on_a_running_server_keeps_to_its_namespace_and_leaves_the_server_running(
+    ) -> Result<()> {
+        let base = std::env::temp_dir().join(memory_rules::util::new_id("surreal_remote_test"));
+        // The server a host would run as a shared service; here one store starts it.
+        let host = Database::open(&base.join("host"), &Surreal::Start("surreal".into())).await?;
+        let remote = Remote {
+            url: host.rpc.trim_end_matches("/rpc").to_string(),
+            user: USER.into(),
+            password: host.password.clone(),
+            namespace: "shared".into(),
+            database: "store".into(),
+        };
+        let store = base.join("store");
+        let db = Database::open(&store, &Surreal::Connect(remote.clone())).await?;
+        db.query("CREATE t:1 SET v = 'remote'", vec![])
+            .await?
+            .check()?;
+        // The host's own namespace and database do not see the store's table.
+        let mut other = host.query("SELECT VALUE v FROM t", vec![]).await?;
+        match other.take(0) {
+            Ok(rows) => assert!(rows.is_empty()),
+            Err(e) => assert!(e.to_string().contains("does not exist"), "{e}"),
+        }
+        // One daemon per data directory, as with a started server.
+        assert!(Database::open(&store, &Surreal::Connect(remote.clone()))
+            .await
+            .is_err());
+        // Closing the store leaves the server running and the data in it.
+        db.shutdown().await;
+        drop(db);
+        let reopened = Database::open(&store, &Surreal::Connect(remote.clone())).await?;
+        let mut value = reopened.query("SELECT VALUE v FROM t:1", vec![]).await?;
+        assert_eq!(value.take(0)?, [json!("remote")]);
+        let wrong = Remote {
+            password: "wrong".into(),
+            ..remote
+        };
+        let refused = Database::open(&base.join("wrong"), &Surreal::Connect(wrong)).await;
+        assert!(format!("{:#}", refused.err().unwrap()).contains("cannot sign in"));
+        drop(reopened);
+        host.shutdown().await;
+        drop(host);
+        std::fs::remove_dir_all(base)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_transaction_that_loses_a_write_conflict_is_sent_again() -> Result<()> {
         let dir = std::env::temp_dir().join(memory_rules::util::new_id("surreal_conflict_test"));
-        let db = Database::open(&dir, Path::new("surreal")).await?;
+        let db = Database::open(&dir, &Surreal::Start("surreal".into())).await?;
         db.query("CREATE t:1 SET v = 0", vec![]).await?.check()?;
         // The update commits while the transaction sleeps; the transaction then loses the conflict.
         let slow = "BEGIN TRANSACTION; UPDATE t:1 SET v = 1; SLEEP 300ms; COMMIT TRANSACTION;";

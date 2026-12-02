@@ -35,9 +35,14 @@ fn fact_doc(mid: &str, text: &str, mode: Option<&str>, time: &str) -> Value {
 async fn instance(eng: &Engine) -> (Arc<Instance>, std::path::PathBuf) {
     let root = std::env::temp_dir().join(util::new_id("mem0_entities_test"));
     let t = Arc::new(
-        Instance::open(&root, &eng.cfg.surreal_bin, eng.models.dim, crate::SCHEMA)
-            .await
-            .unwrap(),
+        Instance::open(
+            &root,
+            &memory_engine::runtime::instance::surreal(&eng.cfg).unwrap(),
+            eng.models.dim,
+            crate::SCHEMA,
+        )
+        .await
+        .unwrap(),
     );
     (t, root)
 }
@@ -191,8 +196,15 @@ async fn cache_handles_correction_raw_delete_projection_failure_and_recovery() -
         .await?;
     drop(t);
     // Dropping the instance stops its database server; reopening waits until the datastore is released.
-    let reopened =
-        Arc::new(Instance::open(&root, &eng.cfg.surreal_bin, eng.models.dim, crate::SCHEMA).await?);
+    let reopened = Arc::new(
+        Instance::open(
+            &root,
+            &memory_engine::runtime::instance::surreal(&eng.cfg)?,
+            eng.models.dim,
+            crate::SCHEMA,
+        )
+        .await?,
+    );
     assert!(reopened
         .algorithm_state::<ProjectionCache>()
         .lock()

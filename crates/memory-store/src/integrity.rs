@@ -209,11 +209,17 @@ mod tests {
     use crate::recalls::Recall;
     use anyhow::Context;
     use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     async fn open(name: &str) -> Result<(Store, PathBuf)> {
         let dir = std::env::temp_dir().join(util::new_id(name));
-        let store = Store::open(&dir, Path::new("surreal"), 2, "").await?;
+        let store = Store::open(
+            &dir,
+            &crate::surreal::Surreal::Start("surreal".into()),
+            2,
+            "",
+        )
+        .await?;
         Ok((store, dir))
     }
 

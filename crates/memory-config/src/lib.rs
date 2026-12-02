@@ -67,6 +67,20 @@ pub struct ServiceConfig {
     /// The SurrealDB 3.x `surreal` executable that serves the store; a bare name is looked up on PATH.
     #[serde(default = "default_surreal_bin")]
     pub surreal_bin: PathBuf,
+    /// A SurrealDB 3.x server that is already running, such as one a host runs as a shared system
+    /// service (`http://127.0.0.1:8000`): the store uses it instead of starting `surreal_bin`, in the
+    /// namespace and database below. Unset (the default) starts the store's own server.
+    #[serde(default)]
+    pub surreal_url: Option<String>,
+    /// A root user of that server and a file holding its password (only with `surreal_url`).
+    #[serde(default = "default_surreal_user")]
+    pub surreal_user: String,
+    #[serde(default)]
+    pub surreal_password_file: Option<PathBuf>,
+    #[serde(default = "default_surreal_namespace")]
+    pub surreal_namespace: String,
+    #[serde(default = "default_surreal_database")]
+    pub surreal_database: String,
     #[serde(default)]
     pub model_provider: ModelProvider,
     /// Embedding and rerank base URLs; unset selects the provider's default (see `embed_url()`).
@@ -115,6 +129,11 @@ impl Default for ServiceConfig {
             mem0_recall_margin: default_mem0_recall_margin(),
             data_dir: PathBuf::from("./memory-data"),
             surreal_bin: default_surreal_bin(),
+            surreal_url: None,
+            surreal_user: default_surreal_user(),
+            surreal_password_file: None,
+            surreal_namespace: default_surreal_namespace(),
+            surreal_database: default_surreal_database(),
             model_provider: ModelProvider::Api,
             embed_url: None,
             rerank_url: None,
@@ -174,6 +193,33 @@ impl ServiceConfig {
             !self.surreal_bin.as_os_str().is_empty(),
             "surrealBin must name the SurrealDB executable"
         );
+        if let Some(url) = &self.surreal_url {
+            anyhow::ensure!(
+                (url.starts_with("http://") || url.starts_with("https://")) && !url.ends_with('/'),
+                "surrealUrl must be an http(s) URL without a trailing slash"
+            );
+            anyhow::ensure!(
+                !self.surreal_user.is_empty(),
+                "surrealUser must be nonempty"
+            );
+            anyhow::ensure!(
+                self.surreal_password_file
+                    .as_ref()
+                    .is_some_and(|p| !p.as_os_str().is_empty()),
+                "surrealUrl needs surrealPasswordFile, the file with surrealUser's password"
+            );
+            // Both are written into `USE NS .. DB ..`.
+            for (name, value) in [
+                ("surrealNamespace", &self.surreal_namespace),
+                ("surrealDatabase", &self.surreal_database),
+            ] {
+                anyhow::ensure!(
+                    !value.is_empty()
+                        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                    "{name} may hold only letters, digits and '_'"
+                );
+            }
+        }
         for (name, url) in [
             ("embedUrl", self.embed_url()),
             ("rerankUrl", self.rerank_url()),
@@ -203,6 +249,18 @@ fn default_mem0_max_tokens() -> u32 {
 
 fn default_surreal_bin() -> PathBuf {
     PathBuf::from("surreal")
+}
+
+fn default_surreal_user() -> String {
+    "root".into()
+}
+
+fn default_surreal_namespace() -> String {
+    "memory".into()
+}
+
+fn default_surreal_database() -> String {
+    "main".into()
 }
 
 fn default_embed_model() -> String {
@@ -242,6 +300,34 @@ mod tests {
         assert_eq!(local.embed_url(), DEFAULT_SELF_HOSTED_EMBED_URL);
         assert_eq!(local.rerank_url(), "http://10.0.0.5:9000");
         assert_eq!(local.embed_model, DEFAULT_API_EMBED_MODEL);
+    }
+    #[test]
+    fn a_running_surreal_server_needs_a_url_a_password_file_and_plain_names() {
+        let remote = |change: fn(&mut ServiceConfig)| {
+            let mut c = ServiceConfig {
+                surreal_url: Some("http://127.0.0.1:8000".into()),
+                surreal_password_file: Some("/etc/surreal.pass".into()),
+                ..Default::default()
+            };
+            change(&mut c);
+            c.validate()
+        };
+        assert!(remote(|_| {}).is_ok());
+        assert_eq!(ServiceConfig::default().surreal_namespace, "memory");
+        assert_eq!(ServiceConfig::default().surreal_database, "main");
+        assert!(remote(|c| c.surreal_url = Some("127.0.0.1:8000".into())).is_err());
+        assert!(remote(|c| c.surreal_url = Some("http://127.0.0.1:8000/".into())).is_err());
+        assert!(remote(|c| c.surreal_password_file = None).is_err());
+        assert!(remote(|c| c.surreal_user = String::new()).is_err());
+        assert!(remote(|c| c.surreal_namespace = "memory; REMOVE NS x".into()).is_err());
+        assert!(remote(|c| c.surreal_database = String::new()).is_err());
+        // Without a URL the store starts its own server and the other fields are not used.
+        let own = ServiceConfig {
+            surreal_password_file: None,
+            surreal_namespace: "not used".into(),
+            ..Default::default()
+        };
+        assert!(own.validate().is_ok());
     }
 }
 
