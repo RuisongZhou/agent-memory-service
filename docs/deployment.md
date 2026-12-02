@@ -114,6 +114,30 @@ managers start the daemon with a minimal PATH. The daemon refuses, before starti
 3.2.4. SurrealDB is distributed under its own license (Business Source
 License 1.1 with an additional use grant); see [third-party notes](../THIRD_PARTY.md).
 
+#### Use a running SurrealDB server
+
+A host that already runs one SurrealDB 3.x server, for example as a system service shared by several programs,
+can keep the store there instead of starting a second `surreal`. Give the daemon the server's URL, a root user and
+a file holding its password; the store then lives in its own namespace and database on that server (`memory` and
+`main` unless `--surreal-namespace` and `--surreal-database` name others):
+
+```sh
+printf '%s\n' 'the-root-password' > "$HOME/.config/agent-memory-service/surreal.pass"
+chmod 600 "$HOME/.config/agent-memory-service/surreal.pass"
+agent-memoryd serve --env-file .env --data-dir "$HOME/.local/share/agent-memory-service/mem0" \
+  --surreal-url http://127.0.0.1:8000 \
+  --surreal-password-file "$HOME/.config/agent-memory-service/surreal.pass"
+```
+
+The same settings can be `MEMORY_SURREAL_URL`, `MEMORY_SURREAL_USER`, `MEMORY_SURREAL_PASSWORD_FILE`,
+`MEMORY_SURREAL_NAMESPACE` and `MEMORY_SURREAL_DATABASE` in the environment or in the `--env-file`, which is how
+a service unit from `service install` picks them up ([configuration](api.md#configuration)). The daemon checks the
+server's version (3.2 or a later 3.x) and signs in before it listens. It neither starts nor stops the server: the data
+is in the server's datastore, so back it up there (`surreal export --namespace memory --database main`), and the
+data directory holds only the lock that keeps a second daemon out. When the server stops answering `/health` for
+about 15 seconds the daemon exits, so that its service manager restarts it once the server is back. Without
+`--surreal-url` nothing changes: the daemon starts its own `surreal` as described above.
+
 ### 2. Get the daemon binary
 
 #### Release archive

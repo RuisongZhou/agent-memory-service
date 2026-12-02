@@ -18,6 +18,13 @@ names; `connect` is idempotent, so rerunning it is always safe.
 
 Each entry says what to do if your checkout or data predates the change.
 
+- **The store can use a SurrealDB server that is already running.** `serve --surreal-url URL
+  --surreal-password-file PATH` (or `MEMORY_SURREAL_URL` and `MEMORY_SURREAL_PASSWORD_FILE`, also read from the
+  `--env-file`), with optional `--surreal-user`, `--surreal-namespace` and `--surreal-database`, keeps the store in
+  its own namespace and database on a server the host runs, for example one shared system service, instead of
+  starting `surreal` on `<data root>/store/db`. Nothing to do: without these settings the daemon starts its own
+  server as before. Existing data is not moved; to switch, export it from the old datastore and import it into the
+  server. See [use a running SurrealDB server](docs/deployment.md#use-a-running-surrealdb-server).
 - **The web UI sets the models and installs the self-hosted ones.** A **模型设置** ("Model settings") page (`#/settings`)
   shows the generation, embedding and rerank endpoints, models and keys, and where each setting comes from; keys are
   never sent back to the page. It tests new settings against the real endpoints (the generation endpoint only lists

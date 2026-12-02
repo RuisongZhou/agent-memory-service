@@ -224,7 +224,7 @@ pub(crate) async fn fresh_store(
     let dir = std::env::temp_dir().join(memory_rules::util::new_id(&format!("memory-{name}-")));
     let t = Instance::open(
         &dir,
-        &eng.cfg.surreal_bin,
+        &crate::runtime::instance::surreal(&eng.cfg).unwrap(),
         eng.models.dim,
         eng.algorithm().schema(),
     )

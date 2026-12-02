@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
-use super::surreal::Database;
+use super::surreal::{Database, Surreal};
 use super::{integrity, schema};
 use memory_domain::integrity::WriteSet;
 use memory_domain::types::*;
@@ -280,12 +280,11 @@ impl Tx {
 }
 
 impl Store {
-    /// Open the store in `root`: its SurrealKV datastore `root/db`, served by `surreal` (the user's
-    /// SurrealDB 3.x executable; a bare name is looked up on PATH) until the store is shut down or
-    /// dropped. `algorithm_schema` is the owning algorithm's private DDL, appended to the shared schema.
+    /// Open the store in `root` on `surreal`: its own SurrealKV datastore `root/db`, served by the user's
+    /// SurrealDB 3.x executable until the store is shut down or dropped, or a running server. `algorithm_schema` is the owning algorithm's private DDL, appended to the shared schema.
     pub async fn open(
         root: &Path,
-        surreal: &Path,
+        surreal: &Surreal,
         dim: usize,
         algorithm_schema: &str,
     ) -> Result<Self> {
@@ -791,8 +790,8 @@ mod tests {
     use super::*;
 
     /// The SurrealDB the tests run on: `surreal` on PATH.
-    fn surreal() -> &'static Path {
-        Path::new("surreal")
+    fn surreal() -> Surreal {
+        Surreal::Start("surreal".into())
     }
 
     async fn has_turn_index(store: &Store, name: &str) -> Result<bool> {
@@ -806,7 +805,7 @@ mod tests {
     #[tokio::test]
     async fn records_round_trip_and_reopening_removes_the_retired_turn_index() -> Result<()> {
         let dir = std::env::temp_dir().join(util::new_id("store_roundtrip_test"));
-        let store = Store::open(&dir, surreal(), 4, "").await?;
+        let store = Store::open(&dir, &surreal(), 4, "").await?;
         store
             .query(
                 "DEFINE INDEX turns_vec ON turns FIELDS embedding HNSW DIMENSION 4 DIST COSINE",
@@ -867,7 +866,7 @@ mod tests {
         drop(store);
         // Reopened for an embedding model of another dimension: the vector index refuses its vectors until the
         // vectors are reset.
-        let store = Store::open(&dir, surreal(), 3, "").await?;
+        let store = Store::open(&dir, &surreal(), 3, "").await?;
         assert!(!has_turn_index(&store, "turns_vec").await?);
         assert!(has_turn_index(&store, "turns_key").await?);
         let three = [0.3, 0.2, 0.1];
@@ -892,7 +891,7 @@ mod tests {
         let dir = std::env::temp_dir().join(util::new_id("store_revision_test"));
         let store = Store::open(
             &dir,
-            surreal(),
+            &surreal(),
             2,
             "DEFINE TABLE projection_test SCHEMALESS;",
         )
@@ -939,11 +938,11 @@ mod tests {
             opaque_revision
         );
         // One daemon per datastore: a second store on it is refused while the first is open.
-        let second = Store::open(&dir, surreal(), 2, "").await;
+        let second = Store::open(&dir, &surreal(), 2, "").await;
         assert!(second.is_err_and(|e| e.to_string().contains("in use")));
         drop(store);
         // Dropping the store stops its server; reopening waits until the datastore is released.
-        let reopened = Store::open(&dir, surreal(), 2, "").await?;
+        let reopened = Store::open(&dir, &surreal(), 2, "").await?;
         assert_eq!(
             reopened.document_revision(&["projection_test"]),
             opaque_revision
@@ -960,7 +959,7 @@ mod tests {
     #[tokio::test]
     async fn memory_mutation_variants_journal_their_ids() -> Result<()> {
         let dir = std::env::temp_dir().join(util::new_id("store_memory_revision_test"));
-        let store = Store::open(&dir, surreal(), 2, "").await?;
+        let store = Store::open(&dir, &surreal(), 2, "").await?;
         let doc = to_doc(&MemoryRec {
             id: "memory1".into(),
             mtype: T_FACT.into(),

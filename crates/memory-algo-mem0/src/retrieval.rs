@@ -628,7 +628,13 @@ mod tests {
         );
         let root = std::env::temp_dir().join(util::new_id("mem0_keyword_test"));
         let t = Arc::new(
-            Instance::open(&root, &eng.cfg.surreal_bin, eng.models.dim, crate::SCHEMA).await?,
+            Instance::open(
+                &root,
+                &memory_engine::runtime::instance::surreal(&eng.cfg)?,
+                eng.models.dim,
+                crate::SCHEMA,
+            )
+            .await?,
         );
         let fact = |id: &str, text: &str, project: &str| MemoryRec {
             id: id.into(),

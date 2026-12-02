@@ -1,5 +1,5 @@
 //! The store and its runtime state: vector caches and the coordination locks.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,38 @@ use std::sync::Arc;
 use tokio::sync::futures::Notified;
 use tokio::sync::{Mutex, MutexGuard, Notify, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use memory_config::ServiceConfig;
 use memory_store::store::Store;
+use memory_store::surreal::{Remote, Surreal};
+
+/// Where `cfg` (checked by `ServiceConfig::validate`) puts the store's SurrealDB: the running server at
+/// `surrealUrl`, signed in with the password in `surrealPasswordFile`, or `surrealBin` started on the
+/// store's own datastore.
+pub fn surreal(cfg: &ServiceConfig) -> Result<Surreal> {
+    let Some(url) = &cfg.surreal_url else {
+        return Ok(Surreal::Start(cfg.surreal_bin.clone()));
+    };
+    let file = cfg
+        .surreal_password_file
+        .as_deref()
+        .expect("ServiceConfig::validate requires surrealPasswordFile with surrealUrl");
+    let password = std::fs::read_to_string(file)
+        .with_context(|| format!("cannot read the SurrealDB password file {}", file.display()))?
+        .trim_end_matches(['\r', '\n'])
+        .to_string();
+    anyhow::ensure!(
+        !password.is_empty(),
+        "the SurrealDB password file {} is empty",
+        file.display()
+    );
+    Ok(Surreal::Connect(Remote {
+        url: url.clone(),
+        user: cfg.surreal_user.clone(),
+        password,
+        namespace: cfg.surreal_namespace.clone(),
+        database: cfg.surreal_database.clone(),
+    }))
+}
 
 /// In-memory vector cache for brute-force cosine search (5.3: ≤ 20,000 visible records).
 #[derive(Default)]
@@ -31,11 +62,11 @@ pub struct Instance {
 }
 
 impl Instance {
-    /// Open the store under `root/store`, served by `surreal` (see `Store::open`). Earlier versions kept
+    /// Open the store under `root/store` on `surreal` (see `Store::open`). Earlier versions kept
     /// it under `root/tenants/default`; it is moved here.
     pub async fn open(
         root: &Path,
-        surreal: &Path,
+        surreal: &Surreal,
         dim: usize,
         algorithm_schema: &str,
     ) -> Result<Self> {
@@ -150,5 +181,45 @@ impl Instance {
     /// Future that completes on the next [`Instance::wake_indexer`]; awaited by the index worker loop.
     pub fn indexer_signal(&self) -> Notified<'_> {
         self.index_notify.notified()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_config_names_the_store_s_surrealdb() -> Result<()> {
+        let cfg = ServiceConfig::default();
+        assert!(matches!(surreal(&cfg)?, Surreal::Start(bin) if bin == Path::new("surreal")));
+        let dir = std::env::temp_dir().join(memory_rules::util::new_id("surreal_password_test"));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("surreal.pass");
+        std::fs::write(&file, "s3cret\n")?;
+        let cfg = ServiceConfig {
+            surreal_url: Some("http://127.0.0.1:8000".into()),
+            surreal_password_file: Some(file.clone()),
+            surreal_namespace: "agents".into(),
+            ..Default::default()
+        };
+        let Surreal::Connect(remote) = surreal(&cfg)? else {
+            panic!("a URL connects to the running server");
+        };
+        assert_eq!(
+            (
+                remote.url.as_str(),
+                remote.user.as_str(),
+                remote.password.as_str()
+            ),
+            ("http://127.0.0.1:8000", "root", "s3cret")
+        );
+        assert_eq!(
+            (remote.namespace.as_str(), remote.database.as_str()),
+            ("agents", "main")
+        );
+        std::fs::write(&file, "\n")?;
+        assert!(surreal(&cfg).is_err(), "an empty password file is refused");
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }
