@@ -98,7 +98,8 @@ mod tests {
         check_dir(&dir).unwrap();
 
         let eng = engine(ServiceConfig::default());
-        let without = crate::http::router(eng.clone(), PORT, None, None, None);
+        let without =
+            crate::http::router(eng.clone(), ([127, 0, 0, 1], PORT).into(), None, None, None);
         let (status, _, body) = fetch(&without, "/health").await;
         assert_eq!(status, StatusCode::OK);
         let health: Value = serde_json::from_slice(&body).unwrap();
@@ -115,7 +116,7 @@ mod tests {
             );
         }
 
-        let with = crate::http::router(eng, PORT, Some(&dir), None, None);
+        let with = crate::http::router(eng, ([127, 0, 0, 1], PORT).into(), Some(&dir), None, None);
         let (status, headers, _) = fetch(&with, "/ui").await;
         assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
         assert_eq!(headers[header::LOCATION], "/ui/");

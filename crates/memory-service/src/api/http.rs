@@ -8,6 +8,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use memory_domain::types::*;
@@ -17,13 +18,13 @@ use memory_engine::retrieval;
 use memory_engine::runtime::engine::Engine;
 use memory_engine::runtime::indexer;
 
-/// The daemon's routes. `port` is the one its listener is bound to, the only one clients may address it by;
+/// The daemon's routes. `address` is its bound loopback listener;
 /// `ui_dir` is the web UI's build output served under `/ui` (`--ui-dir`), `installer` what its platform page runs
 /// (`--installer`), `launch` how `serve` was started, which its model settings page saves and restarts with.
 /// The loopback check covers every route.
 pub fn router(
     eng: Arc<Engine>,
-    port: u16,
+    address: SocketAddr,
     ui_dir: Option<&std::path::Path>,
     installer: Option<std::path::PathBuf>,
     launch: Option<crate::settings::Launch>,
@@ -41,7 +42,11 @@ pub fn router(
             launch.unwrap_or_default(),
         ))
         .with_state(eng)
-        .layer(middleware::from_fn_with_state(port, loopback_only))
+        .merge(super::mcp::router(address))
+        .layer(middleware::from_fn_with_state(
+            address.port(),
+            loopback_only,
+        ))
 }
 
 /// The daemon has no authentication; loopback is its boundary. A browser page on another origin can reach it
@@ -54,7 +59,12 @@ async fn loopback_only(State(port): State<u16>, req: Request, next: Next) -> Res
     let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap_or_default());
     // An HTTP/2 request has no `Host` header: hyper reports its `:authority` in the URI.
     let host = header("host").or_else(|| uri.authority().map(|a| a.as_str()));
-    let refused = refusal(host, header("origin"), header("sec-fetch-site"), port);
+    let origin = if headers.get_all("origin").iter().count() > 1 {
+        Some("")
+    } else {
+        header("origin")
+    };
+    let refused = refusal(host, origin, header("sec-fetch-site"), port);
     match refused {
         Some(why) => err_response(ApiError::Forbidden(why.into())),
         None => next.run(req).await,
@@ -313,7 +323,13 @@ mod tests {
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let app = router(engine(cfg), port, None, None, None);
+        let app = router(
+            engine(cfg),
+            listener.local_addr().unwrap(),
+            None,
+            None,
+            None,
+        );
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let daemon = format!("http://127.0.0.1:{port}");
         let rebound = format!("evil.example:{port}");
@@ -351,6 +367,25 @@ mod tests {
                 assert_eq!(body["code"], "FORBIDDEN");
             }
         }
+
+        // The MCP route is covered by the same guard, including its GET and POST entry points.
+        for method in [reqwest::Method::GET, reqwest::Method::POST] {
+            let denied = client
+                .request(method, format!("{daemon}/mcp"))
+                .header("Origin", &daemon)
+                .header("Origin", "http://evil.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+        }
+        let allowed = client
+            .get(format!("{daemon}/mcp"))
+            .header("Origin", &daemon)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(allowed.status(), StatusCode::METHOD_NOT_ALLOWED);
 
         let h2 = reqwest::Client::builder()
             .no_proxy()

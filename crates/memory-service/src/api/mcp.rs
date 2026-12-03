@@ -1,18 +1,19 @@
-//! 接入层 — MCP stdio shim: forwards each call of the eight memory tools to the daemon's HTTP API (`POST
-//! {url}/v1/{name}`) with `X-Memory-Platform: <platform>` and `X-Memory-Client: mcp` — the platform is a property of
-//! the connection, never of the arguments (2.2). The project is a property of the connection too, by default: the
-//! folder the bridge was started in (`harness::project`, docs/design/project-routing.md), filled into a call that
-//! gives none. An import a person drives in the conversation (docs/design/memory-import-mcp.md) is the shim's own:
-//! the prompt `import_memories` and the tools `propose_import` and `apply_import`, which plan an export page and
-//! call the daemon's admin import endpoints as the connection's platform. The memory tree's `mem://~/` names the
-//! connection's default project (docs/design/memory-fs.md): the bridge expands it, so the daemon only ever sees
-//! canonical URIs.
+//! Shared MCP tools for the stdio bridge and Streamable HTTP. Both dispatch through the daemon API.
+use axum::extract::{Query, Request, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
+use axum::Router;
+use rmcp::transport::streamable_http_server::{
+    session::never::NeverSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+};
 use rmcp::{
     handler::server::ServerHandler,
     model::*,
     service::{RequestContext, RoleServer},
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
 use std::{borrow::Cow, sync::Arc};
@@ -32,6 +33,63 @@ const PROTOCOL_VERSIONS: &[ProtocolVersion] = &[
     ProtocolVersion::V_2025_06_18,
     ProtocolVersion::V_2025_11_25,
 ];
+
+const HTTP_PLATFORM: &str = "mcp-http";
+
+pub(super) fn router(address: SocketAddr) -> Router {
+    Router::new()
+        .route("/mcp", any(streamable_http))
+        .with_state(Shim::new(
+            &format!("http://{address}"),
+            HTTP_PLATFORM,
+            SessionProject::Global,
+        ))
+}
+
+#[derive(Deserialize)]
+struct Connection {
+    platform: Option<String>,
+    project: Option<String>,
+}
+
+async fn streamable_http(
+    State(mut shim): State<Shim>,
+    Query(connection): Query<Connection>,
+    request: Request,
+) -> Response {
+    if let Some(platform) = connection.platform {
+        match platform_label(&platform) {
+            Ok(platform) => shim.platform = platform,
+            Err(why) => {
+                return super::http::err_response(memory_domain::types::ApiError::InvalidArgument(
+                    format!("platform {why}"),
+                ));
+            }
+        }
+    }
+    if let Some(project) = connection.project {
+        let project = project.trim();
+        if project.is_empty() || project == "*" {
+            return super::http::err_response(memory_domain::types::ApiError::InvalidArgument(
+                "project must name one project".into(),
+            ));
+        }
+        shim.default_project = SessionProject::Project(project.into());
+    }
+    let config = StreamableHttpServerConfig::default()
+        // The enclosing daemon router checks Host and Origin together, including the port.
+        .disable_allowed_hosts()
+        .with_legacy_session_mode(false)
+        .with_json_response(true);
+    StreamableHttpService::new(
+        move || Ok(shim.clone()),
+        Arc::new(NeverSessionManager::default()),
+        config,
+    )
+    .handle(request)
+    .await
+    .into_response()
+}
 
 /// Public memory tools: (name, description, input schema).
 fn tool_specs() -> Vec<(&'static str, &'static str, Value)> {
@@ -370,7 +428,7 @@ impl Shim {
     fn default_project_note(&self) -> String {
         match &self.default_project {
             SessionProject::Project(project) => format!(
-                "本连接的默认项目是 `{project}`（来自会话所在的文件夹）：scope.project 省略时用它；\
+                "本连接的默认项目是 `{project}`：scope.project 省略时用它；\
                  要用别的项目就显式填 project，读取时填 * 查看所有项目。"
             ),
             SessionProject::Global => "本连接没有项目文件夹，默认项目是 global：scope.project 省略时只读写 global \
@@ -594,8 +652,11 @@ mod tests {
 
     /// `session` on a connection of `platform` started in a folder that makes `project` the default.
     async fn session_on(platform: &str, project: SessionProject, messages: &[Value]) -> Vec<Value> {
+        stdio_session(Shim::new("http://127.0.0.1:9", platform, project), messages).await
+    }
+
+    async fn stdio_session(shim: Shim, messages: &[Value]) -> Vec<Value> {
         let (client, server) = tokio::io::duplex(1 << 20);
-        let shim = Shim::new("http://127.0.0.1:9", platform, project);
         tokio::spawn(async move {
             if let Ok(service) = rmcp::service::serve_server(shim, tokio::io::split(server)).await {
                 let _ = service.waiting().await;
@@ -620,6 +681,160 @@ mod tests {
             }
         }
         replies
+    }
+
+    #[tokio::test]
+    async fn http_mcp_matches_stdio_and_routes_platform_and_project() {
+        use axum::{http::HeaderMap, routing::post, Json};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let url = format!("http://{address}");
+        let app = router(address).route(
+            "/v1/get_context",
+            post(|headers: HeaderMap, Json(body): Json<Value>| async move {
+                Json(json!({
+                    "platform": headers["x-memory-platform"].to_str().unwrap(),
+                    "client": headers["x-memory-client"].to_str().unwrap(),
+                    "scope": body["scope"],
+                }))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let messages = [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_context"}}),
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"unknown"}}),
+            json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"apply_import"}}),
+        ];
+        let expected = stdio_session(
+            Shim::new(
+                &url,
+                "test-client",
+                SessionProject::Project("/work/atlas".into()),
+            ),
+            &messages,
+        )
+        .await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let endpoint = format!("{url}/mcp?platform=test-client&project=%2Fwork%2Fatlas");
+        let post = |endpoint: &str, message: &Value| {
+            client
+                .post(endpoint)
+                .header("Accept", "application/json, text/event-stream")
+                .json(message)
+        };
+        let mut replies = Vec::new();
+        for message in &messages {
+            let mut req = post(&endpoint, message);
+            if message["method"] != "initialize" {
+                req = req.header("MCP-Protocol-Version", "2025-11-25");
+            }
+            let reply = req.send().await.unwrap();
+            assert!(reply.headers().get("mcp-session-id").is_none());
+            if message.get("id").is_some() {
+                replies.push(
+                    reply
+                        .error_for_status()
+                        .unwrap()
+                        .json::<Value>()
+                        .await
+                        .unwrap(),
+                );
+            } else {
+                assert_eq!(reply.status(), 202);
+            }
+        }
+        assert_eq!(replies, expected);
+        let routed = serde_json::from_str::<Value>(
+            replies[2]["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            routed,
+            json!({"platform":"test-client","client":"mcp","scope":{"project":"/work/atlas"}})
+        );
+        assert_eq!(replies[3]["error"]["code"], -32602);
+        assert_eq!(replies[4]["result"]["isError"], true);
+
+        let default = post(&format!("{url}/mcp"), &messages[3])
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        let routed = serde_json::from_str::<Value>(
+            default["result"]["content"][0]["text"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            routed,
+            json!({"platform":"mcp-http","client":"mcp","scope":{"kind":"global"}})
+        );
+        assert_eq!(
+            client
+                .get(&endpoint)
+                .header("Accept", "text/event-stream")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            405
+        );
+        assert_eq!(
+            post(&endpoint, &messages[3])
+                .header("MCP-Protocol-Version", "invalid")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            400
+        );
+        assert_eq!(
+            post(
+                &format!("{url}/mcp?platform=invalid%20platform"),
+                &messages[0]
+            )
+            .send()
+            .await
+            .unwrap()
+            .status(),
+            400
+        );
+
+        let mut initialize = messages[0].clone();
+        initialize["params"]["protocolVersion"] = json!("2025-06-18");
+        let legacy = post(&endpoint, &initialize)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(legacy["result"]["protocolVersion"], "2025-06-18");
+
+        let probe = json!({"jsonrpc":"2.0","id":6,"method":"server/discover","params":{"_meta":{
+            "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},
+            "io.modelcontextprotocol/clientCapabilities":{}
+        }}});
+        let refused = post(&endpoint, &probe)
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "server/discover")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 400);
+        let refused = refused.json::<Value>().await.unwrap();
+        assert_eq!(refused["error"]["code"], -32022, "{refused}");
+        assert_eq!(
+            refused["error"]["data"]["supported"],
+            json!(["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"])
+        );
+        server.abort();
     }
 
     #[tokio::test]

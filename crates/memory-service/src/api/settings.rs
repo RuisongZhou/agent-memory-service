@@ -608,7 +608,7 @@ mod tests {
                 .to_vec(),
             ..Default::default()
         };
-        let app = crate::http::router(eng, PORT, None, None, Some(launch));
+        let app = crate::http::router(eng, ([127, 0, 0, 1], PORT).into(), None, None, Some(launch));
         let (status, shown) = post(&app, "/admin/model_settings", json!({})).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(shown["editable"], false);

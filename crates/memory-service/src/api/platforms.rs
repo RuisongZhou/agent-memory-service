@@ -317,7 +317,13 @@ mod tests {
             ..Default::default()
         };
         let eng = engine(cfg);
-        let app = crate::http::router(eng.clone(), PORT, None, Some(installer), None);
+        let app = crate::http::router(
+            eng.clone(),
+            ([127, 0, 0, 1], PORT).into(),
+            None,
+            Some(installer),
+            None,
+        );
         let (status, body) = post(&app, "/admin/platforms", json!({})).await;
         assert_eq!(
             (status, &body["args"]),
@@ -405,7 +411,7 @@ mod tests {
         let (status, _) = post(&app, "/admin/stats", json!({})).await;
         assert_eq!(status, StatusCode::OK);
 
-        let app = crate::http::router(eng, PORT, None, None, None);
+        let app = crate::http::router(eng, ([127, 0, 0, 1], PORT).into(), None, None, None);
         for (path, body) in [
             ("/admin/platforms", json!({})),
             (
