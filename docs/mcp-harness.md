@@ -38,16 +38,17 @@ already be running on the same machine or in a runtime that shares its loopback 
 executable is needed inside the client environment. This connection exposes the same tools and prompts
 as stdio. For request headers, platform labels and project defaults, see [the API reference](api.md#streamable-http).
 
-For DeepSeek Harness, including DSH GO, add an entry to the active profile's `cordis.patch.yml`
-(such as `~/.dsh/profiles/web/cordis.patch.yml` in DSH GO's runtime), then restart the client.
+For DeepSeek Harness, add the following insertion to `~/.dsh/cordis.patch.yml`. For DSH GO, add
+it to the overlay passed to `dsh web --patch` by the app launcher. Restart the client afterward.
 
 ```yaml
-- id: mcp-shared-memory
-  name: '@deepseek-ai/dsh-mcp-client'
-  config:
-    serverName: shared-memory
-    transport: streamable-http
-    url: 'http://127.0.0.1:8765/mcp?platform=dsh-go'
+- insert:
+    - id: mcp-shared-memory
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: shared-memory
+        transport: streamable-http
+        url: 'http://127.0.0.1:8765/mcp?platform=dsh-go'
 ```
 
 Clients that use multiple project folders can include the folder in each tool's `scope.project` or
