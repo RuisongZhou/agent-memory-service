@@ -16,6 +16,10 @@ names; `connect` is idempotent, so rerunning it is always safe.
 
 ### Upgrade notes
 
+- **The daemon serves Streamable HTTP MCP at `/mcp`.** HTTP-capable clients can use the daemon URL
+  directly and set their source label with `?platform=…`. Existing stdio clients can keep their
+  configuration. See [MCP client setup](docs/mcp-harness.md#streamable-http).
+
 Each entry says what to do if your checkout or data predates the change.
 
 - **The store can use a SurrealDB server that is already running.** `serve --surreal-url URL

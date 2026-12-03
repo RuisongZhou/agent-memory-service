@@ -24,19 +24,37 @@ and [HTTP dispatcher](../crates/memory-service/src/api/http.rs) define the accep
 | `delete_memory` | `id` | no | Delete a record and repair references/indexes |
 | `resolve_uncertainty` | `id`, `keepMemoryId`, `reason` | no | Explicitly resolve a legacy competing assertion |
 
-The stdio bridge forwards the eight marked tools to HTTP. Success content is JSON text;
-HTTP errors become MCP `isError:true` results. There is no HTTP MCP, SSE or `/mcp` endpoint. Two more MCP
-tools are the bridge's own and have no `/v1` route: `propose_import` (`scope.project`, `export` page of at most
+Both MCP transports dispatch the eight marked tools to the daemon API. Success content is JSON text.
+Daemon API errors become MCP `isError: true` results. Two more MCP tools have no `/v1` route: `propose_import` (`scope.project`, `export` page of at most
 64 KiB, `source?`, `runId?`, `finish?`) plans one page of an assistant's memory export and proposes it, and
 `apply_import` (`runId`, `expectedProposals`) applies the run after the person agreed in the conversation. Both
 call the [import endpoints](#import-runs) as the connection's platform; the MCP prompt `import_memories`
 (`project`, `source`, `lang?`) tells the agent the steps ([guide](mcp-harness.md#import-from-another-assistant-in-a-conversation)).
 
+## Streamable HTTP
+
+The daemon serves MCP at `/mcp` on its loopback listener. `POST` accepts JSON-RPC with
+`Content-Type: application/json` and `Accept: application/json, text/event-stream`. Send
+`MCP-Protocol-Version` on subsequent requests with the revision negotiated by `initialize`.
+The same legacy revisions as stdio are supported, through `2025-11-25`. A `server/discover` probe
+for `2026-07-28` receives JSON-RPC `-32022` with the supported revisions so the client can fall back.
+
+The endpoint is stateless. Requests do not need an `MCP-Session-Id`, notifications receive 202,
+and `GET` and `DELETE` return 405. Normal tool replies use JSON. The daemon requires a loopback
+`Host` and rejects invalid `Origin` values with 403. A local client can omit `Origin`.
+[Streamable HTTP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+- `platform` in the URL sets the source label for every call and defaults to `mcp-http`. Use 1–64 ASCII
+  letters, digits, periods, underscores or hyphens. The endpoint uses `mcp` as the client kind.
+- Optional `project` sets the same default that stdio gets from its working directory. URL-encode the project
+  identifier. Without it, omitted scopes and `mem://~/` use global memory. Explicit tool scopes override this
+  default using the same rules as stdio.
+
 ## Scope and idempotency
 
 | Field | Meaning |
 |---|---|
-| `X-Memory-Platform` | Calling adapter; MCP sets it through `--platform`, not a model-selected identity |
+| `X-Memory-Platform` | Calling adapter. Stdio MCP uses `--platform` and HTTP MCP uses the URL parameter |
 | `X-Memory-Client` | The platform's program that calls: `hook` (its hooks, and the uploader that sends what they captured), `mcp` (its MCP bridge) or `http` (the default when absent: any other HTTP client). Any other value is `400 INVALID_ARGUMENT`. Recall and write logs record it as `client`, for [`platform_activity`](#health-and-administration) |
 | `scope.project` | The project a memory belongs to: normally the absolute path of the session's folder, such as `/Users/me/code/repo`, which the hooks and the MCP bridge choose ([project from the session folder](design/project-routing.md)). Any nonempty string other than `*` is valid |
 | `scope.kind` | `"project"` (the default) or `"global"`, a session with no project folder. `"global"` comes without `scope.project`: sending both, or any other kind, is `400 INVALID_ARGUMENT` |

@@ -404,7 +404,7 @@ fn main() -> anyhow::Result<()> {
                 let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
                 let app = http::router(
                     eng.clone(),
-                    listener.local_addr()?.port(),
+                    listener.local_addr()?,
                     ui_dir.as_deref(),
                     installer,
                     Some(launch),

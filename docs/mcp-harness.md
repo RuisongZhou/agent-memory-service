@@ -13,6 +13,7 @@ client, automatic capture and recall, and importing existing memories. For a man
 | Install differently: MCP only, no web UI, my own binary or daemon, through an agent | [Common installer variations](#common-installer-variations) |
 | Know which project my memories go to | [Project routing](#project-routing) |
 | Stop the hooks in one project | [Turning the hooks off per project](#turning-the-hooks-off-per-project) |
+| Connect a client using an HTTP URL | [Streamable HTTP](#streamable-http) |
 | Register a client by hand | [Codex](#use-with-codex), [Claude Code](#use-with-claude-code), [DeepSeek Harness](#use-with-deepseek-harness) |
 | Make agents use memory consistently | [Shared memory workflow](#shared-memory-workflow) |
 | Capture conversations automatically, or inspect the uploader | [Automatically save conversations](#automatically-save-conversations) |
@@ -21,7 +22,7 @@ client, automatic capture and recall, and importing existing memories. For a man
 | Something does not work | [Troubleshooting](#troubleshooting) |
 
 The bridge is a local stdio child process that forwards tools to the HTTP daemon. It does not start
-the daemon, read chats automatically or inject context. The daemon's URL is not an HTTP MCP endpoint.
+the daemon, read chats automatically or inject context. Clients that support Streamable HTTP can connect directly to the daemon's `/mcp` endpoint.
 Each client starts its own bridge; a collector hook and an uploader handle automatic capture, and
 optional [recall hooks](#automatic-recall) inject memory into the agent's context. The bridge, the
 collector and recall are all subcommands of the one `agent-memoryd` binary, and the daemon itself is
@@ -29,6 +30,30 @@ the uploader when started with `--outbox`.
 Templates must be merged into the target client's existing configuration with absolute executable paths.
 The [installer](#installer) performs that merge for Codex, Claude Code, WorkBuddy and
 DeepSeek Harness; its `service` command installs and starts the daemon they share.
+
+## Streamable HTTP
+
+Use `http://127.0.0.1:8765/mcp?platform=<client-label>` as the MCP server URL. The daemon must
+already be running on the same machine or in a runtime that shares its loopback network. No bridge
+executable is needed inside the client environment. This connection exposes the same tools and prompts
+as stdio. For request headers, platform labels and project defaults, see [the API reference](api.md#streamable-http).
+
+For DeepSeek Harness, add the following insertion to `~/.dsh/cordis.patch.yml`. For DSH GO, add
+it to the overlay passed to `dsh web --patch` by the app launcher. Restart the client afterward.
+
+```yaml
+- insert:
+    - id: mcp-shared-memory
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: shared-memory
+        transport: streamable-http
+        url: 'http://127.0.0.1:8765/mcp?platform=dsh-go'
+```
+
+Clients that use multiple project folders can include the folder in each tool's `scope.project` or
+set a different URL with a `project` query parameter for each profile. HTTP MCP registers tools for
+use in the conversation. Automatic capture and recall still require their own [harness adapters](#automatically-save-conversations).
 
 ## Installer
 
