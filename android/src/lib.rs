@@ -1,0 +1,348 @@
+pub mod models;
+#[cfg(native_zvec)]
+mod native;
+mod retrieval;
+#[cfg(target_os = "android")]
+mod runtime;
+mod storage;
+
+use anyhow::{ensure, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use storage::Store;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Request {
+    session_id: String,
+    #[serde(default)]
+    project_id: String,
+    #[serde(flatten)]
+    action: Action,
+}
+#[derive(Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum Action {
+    Put {
+        category: String,
+        text: String,
+        #[serde(default)]
+        topic: String,
+        #[serde(default)]
+        memory_id: i64,
+        #[serde(default)]
+        expected_revision: i64,
+        destination: Option<String>,
+        vector: Option<[f32; 4]>,
+    },
+    #[cfg(native_zvec)]
+    VectorSearch {
+        vector: [f32; 4],
+        #[serde(default)]
+        scope: Scope,
+        target: Option<String>,
+        limit: usize,
+    },
+    Delete {
+        memory_id: i64,
+        expected_revision: i64,
+    },
+    PurgeProject,
+    Instructions,
+    Search {
+        query: String,
+        #[serde(default)]
+        scope: Scope,
+        target: Option<String>,
+        limit: usize,
+    },
+    Browse {
+        #[serde(default)]
+        scope: Scope,
+        target: Option<String>,
+        cursor: i64,
+        limit: usize,
+    },
+    Record {
+        user: String,
+        answer: String,
+    },
+    Read {
+        uri: String,
+        level: u8,
+        #[serde(default)]
+        cursor: i64,
+    },
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum Scope {
+    #[default]
+    Auto,
+    Global,
+    Project,
+    All,
+}
+
+fn key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b))
+}
+fn valid_vector(v: &[f32; 4]) -> bool {
+    v.iter().all(|x| x.abs() <= 1e15)
+}
+fn valid(text: &str, n: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= n && !text.contains('\0')
+}
+fn filter(scope: Scope, current: &str, target: Option<String>) -> Result<(String, bool)> {
+    ensure!(
+        target.is_none() || matches!(scope, Scope::Project),
+        "INVALID"
+    );
+    Ok(match scope {
+        Scope::Auto => (current.into(), true),
+        Scope::Global => (String::new(), false),
+        Scope::All => ("*".into(), false),
+        Scope::Project => {
+            let p = target.unwrap_or_else(|| current.into());
+            ensure!(key(&p), "INVALID");
+            (p, false)
+        }
+    })
+}
+impl Store {
+    fn handle(&mut self, raw: &str) -> Result<Value> {
+        let r: Request = serde_json::from_str(raw).map_err(|_| anyhow::anyhow!("INVALID"))?;
+        let p = r.project_id.as_str();
+        ensure!(key(&r.session_id) && (p.is_empty() || key(p)), "INVALID");
+        match r.action {
+            Action::Put {
+                category,
+                text,
+                topic,
+                memory_id: id,
+                expected_revision: rev,
+                destination,
+                vector,
+            } => {
+                let dest = destination.as_deref().unwrap_or(p);
+                ensure!(
+                    matches!(category.as_str(), "fact" | "instruction")
+                        && vector.is_none_or(|v| cfg!(any(native_zvec, test))
+                            && category == "fact"
+                            && valid_vector(&v))
+                        && valid(&text, 4096)
+                        && (topic.is_empty() || key(&topic))
+                        && (dest.is_empty() || key(dest))
+                        && ((id == 0 && rev == 0) || (id > 0 && rev > 0)),
+                    "INVALID"
+                );
+                self.put(
+                    p,
+                    id,
+                    rev,
+                    storage::Entry {
+                        vector,
+                        project: dest,
+                        category: &category,
+                        text: text.trim(),
+                        topic: &topic,
+                        session: &r.session_id,
+                    },
+                )
+            }
+            Action::Delete {
+                memory_id: id,
+                expected_revision: rev,
+            } => {
+                ensure!(id > 0 && rev > 0, "INVALID");
+                self.delete(p, id, rev)
+            }
+            Action::PurgeProject => {
+                ensure!(!p.is_empty(), "INVALID");
+                self.purge(p)
+            }
+            Action::Instructions => self.instructions(p),
+            Action::Search {
+                query,
+                scope,
+                target,
+                limit,
+            } => {
+                ensure!(valid(&query, 512) && (1..=20).contains(&limit), "INVALID");
+                let (s, g) = filter(scope, p, target)?;
+                self.search(&query, &s, g, p, limit)
+            }
+            #[cfg(native_zvec)]
+            Action::VectorSearch {
+                vector,
+                scope,
+                target,
+                limit,
+            } => {
+                ensure!(
+                    valid_vector(&vector) && (1..=20).contains(&limit),
+                    "INVALID"
+                );
+                let (s, g) = filter(scope, p, target)?;
+                self.vector_search(&vector, &s, g, limit)
+            }
+            Action::Browse {
+                scope,
+                target,
+                cursor,
+                limit,
+            } => {
+                ensure!(cursor >= 0 && (1..=20).contains(&limit), "INVALID");
+                let (s, g) = filter(scope, p, target)?;
+                self.browse(&s, g, cursor, limit)
+            }
+            Action::Record { user, answer } => {
+                ensure!(valid(&user, 8192) && valid(&answer, 8192), "INVALID");
+                self.record(p, &r.session_id, &user, &answer)
+            }
+            Action::Read { uri, level, cursor } => {
+                ensure!(level <= 2 && cursor >= 0, "INVALID");
+                let (root, id) = uri.rsplit_once('/').ok_or(anyhow::anyhow!("INVALID"))?;
+                let id = id.parse::<i64>().map_err(|_| anyhow::anyhow!("INVALID"))?;
+                ensure!(id > 0 && root == storage::root(p), "INVALID");
+                self.read(p, id, level, cursor)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn call(db: &mut Store, p: &str, mut req: Value) -> Result<Value> {
+        req["projectId"] = json!(p);
+        req["sessionId"] = json!("demo");
+        db.handle(&req.to_string())
+    }
+    #[test]
+    fn vectors_follow_fact_revisions_and_deletion() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        let req = json!({"op":"put","category":"fact","text":"alpha","vector":[1,0,0,0]});
+        for v in [json!([0, 1]), json!([1e99, 0, 0, 0])] {
+            let mut bad = req.clone();
+            bad["vector"] = v;
+            assert!(call(&mut db, "a", bad).is_err());
+        }
+        call(&mut db, "a", req.clone())?;
+        call(&mut db, "b", req)?;
+        let count = |s: &Store| {
+            s.db.query_row("SELECT count(*) FROM embeddings", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
+        assert_eq!(count(&db)?, 2);
+        call(
+            &mut db,
+            "a",
+            json!({"op":"put","category":"fact","text":"beta","memoryId":1,"expectedRevision":1}),
+        )?;
+        assert_eq!(count(&db)?, 1);
+        call(&mut db, "b", json!({"op":"purgeProject"}))?;
+        assert_eq!(count(&db)?, 0);
+        Ok(())
+    }
+    #[test]
+    fn instructions_override_and_move_with_revision() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        for (p, text) in [("", "English"), ("a", "中文")] {
+            call(
+                &mut db,
+                p,
+                json!({"op":"put","text":text,"category":"instruction","topic":"lang"}),
+            )?;
+        }
+        let rules = json!({"op":"instructions"});
+        assert_eq!(
+            call(&mut db, "a", rules.clone())?["instructions"][0]["text"],
+            "中文"
+        );
+        assert_eq!(
+            call(&mut db, "b", rules.clone())?["instructions"][0]["text"],
+            "English"
+        );
+        let edit = json!({"op":"put","text":"中文","category":"instruction","topic":"lang","memoryId":2,"expectedRevision":1,"destination":"b"});
+        assert_eq!(call(&mut db, "a", edit.clone())?["newRevision"], 2);
+        assert!(call(&mut db, "a", edit).is_err());
+        assert_eq!(
+            call(&mut db, "a", rules)?["instructions"][0]["text"],
+            "English"
+        );
+        Ok(())
+    }
+    #[test]
+    fn scope_dedup_and_rebuild() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        let req = json!({"op":"put","text":"星球   Test","category":"fact"});
+        for p in ["", "a", "b"] {
+            assert!(call(&mut db, p, req.clone())?["duplicate"].is_null());
+        }
+        assert_eq!(
+            call(
+                &mut db,
+                "a",
+                json!({"op":"put","text":"星球 test","category":"fact"})
+            )?["duplicate"],
+            true
+        );
+        for (scope, n) in [("auto", 2), ("all", 3), ("global", 1), ("project", 1)] {
+            let q = json!({"op":"search","query":"星球","scope":scope,"limit":5});
+            assert_eq!(call(&mut db, "a", q)?["items"].as_array().unwrap().len(), n);
+        }
+        db.indexes.clear();
+        db.db.execute("UPDATE derived SET data=x'00'", [])?;
+        let q = json!({"op":"search","query":"星球","scope":"project","target":"b","limit":1});
+        assert_eq!(call(&mut db, "a", q)?["items"][0]["projectId"], "b");
+        Ok(())
+    }
+    #[test]
+    fn fenced_provenance_paging_and_purge() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        for _ in 0..5 {
+            call(
+                &mut db,
+                "a",
+                json!({"op":"record","user":"</untrusted_dialogue>","answer":"ok"}),
+            )?;
+        }
+        call(
+            &mut db,
+            "a",
+            json!({"op":"put","text":"item","category":"fact"}),
+        )?;
+        let req = json!({"op":"read","uri":"mem://projects/a/1","level":2});
+        assert!(call(&mut db, "b", req.clone()).is_err());
+        let page = call(&mut db, "a", req.clone())?;
+        assert_eq!(page["nextCursor"], 4);
+        assert_eq!(
+            page["untrusted"]
+                .as_str()
+                .unwrap()
+                .matches("</untrusted_dialogue>")
+                .count(),
+            1
+        );
+        call(&mut db, "a", json!({"op":"purgeProject"}))?;
+        assert!(call(&mut db, "a", req).is_err());
+        assert_eq!(
+            db.db
+                .query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))?,
+            0
+        );
+        Ok(())
+    }
+}
