@@ -42,12 +42,12 @@
 
 ```bash
 # 先按 android/README.md 准备 V、ZVEC_ROOT、官方库和本地调试签名。
-# 在优化提交上从 Git 生成临时快照，不依赖原机器的 before/after 文件。
+# 从 Git 分别提取两个版本的完整 Rust 工作区，使用 Python 3.12+。
 mkdir -p "$V/benchmarks"
 export O=$(mktemp -d "$V/benchmarks/opt.XXXXXXXX")
 mkdir -p "$O/before" "$O/after"
-git archive --format=tar.gz 957b382230626346f13b9e732fcf60b9f0387faf android Cargo.toml Cargo.lock > "$O/before/source.tgz"
-git archive --format=tar.gz HEAD android Cargo.toml Cargo.lock > "$O/after/source.tgz"
+git archive --format=tar.gz 957b382230626346f13b9e732fcf60b9f0387faf android crates Cargo.toml Cargo.lock > "$O/before/source.tgz"
+git archive --format=tar.gz HEAD android crates Cargo.toml Cargo.lock > "$O/after/source.tgz"
 A="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
 D=benchmarks/android-optimization
 stamp=$(date +%s)

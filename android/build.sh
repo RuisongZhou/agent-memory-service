@@ -25,7 +25,7 @@ for name in "${apps[@]}"; do
     if [[ $name = manager ]]; then
         manifest=manager/AndroidManifest.xml
         src=manager/MemoryActivity.java
-        (cd ../web && npm run build -- --mode manager --outDir "$dir/ui")
+        (cd ../web && npm run build -- --outDir "$dir/ui")
         assets=(-A "$dir/ui")
     elif [[ $name = service ]]; then
         manifest=AndroidManifest.xml

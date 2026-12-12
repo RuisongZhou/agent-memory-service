@@ -4,9 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Pure temporal, identifier and memory revision planning rules"
+description = "Content hashes shared by Android storage and retrieval"
 
 [dependencies]
 blake3 = "1"
-chrono = "0.4"
-regex = "1"

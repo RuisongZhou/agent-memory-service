@@ -4,7 +4,7 @@ This module builds a bound service and a separate instrumentation client. The se
 
 ## Build and verify
 
-Run from the repository root on Apple Silicon. The external tool directory contains SDK platform 36 in sdk/android-36, build tools 36 in sdk/android-16, NDK r27c in sdk/android-ndk-r27c and Corretto 17 in sdk/amazon-corretto-17.jdk. Rust needs the aarch64-linux-android target. Use a space-free symlink for native tool paths.
+Run from the repository root on Apple Silicon. The optional manager build needs Node.js 22.12+ and npm. The external tool directory contains SDK platform 36 in sdk/android-36, build tools 36 in sdk/android-16, NDK r27c in sdk/android-ndk-r27c and Corretto 17 in sdk/amazon-corretto-17.jdk. Rust needs the aarch64-linux-android target. Use a space-free symlink for native tool paths.
 
 ```sh
 base='/Volumes/apple external/AndroidVM'
@@ -90,10 +90,10 @@ Mutations commit the source records and ID journals to WAL before returning. Ins
 
 ## Offline memory manager
 
-Install Node.js 22.12+ and run `(cd web && npm ci)` once. With V and ZVEC_ROOT configured as above, build and install the service and its client together.
+With V and ZVEC_ROOT configured as above, build and install the service and its client together.
 
 ```sh
-MANAGER=1 bash android/build.sh
+make apk
 adbvm="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
 "$adbvm" --check install -r "$V/cache/ams/service.apk"
 "$adbvm" --check install -r "$V/cache/ams/manager.apk"
