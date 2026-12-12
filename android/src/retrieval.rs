@@ -91,26 +91,7 @@ impl Store {
         if let Some(i) = hits.iter().position(|h| h.2) {
             hits[..=i].rotate_right(1)
         }
-        let mut items = vec![];
-        for (id, score, _) in hits {
-            let mut item = self.item(id)?;
-            if g && !current.is_empty()
-                && item["projectId"] == ""
-                && item["topic"] != ""
-                && self.db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM memory WHERE p=? AND category='fact' AND topic=?)",
-                    params![current, item["topic"].as_str().unwrap()],
-                    |r| r.get::<_, bool>(0),
-                )?
-            {
-                continue;
-            }
-            item["score"] = json!(score);
-            items.push(item);
-            if items.len() == n {
-                break;
-            }
-        }
+        let items = self.hydrate(&hits, p, g, n, "score")?;
         Ok(json!({"items":items,"mode":mode}))
     }
 }

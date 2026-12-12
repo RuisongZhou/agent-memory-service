@@ -4,6 +4,7 @@ mod native;
 mod retrieval;
 #[cfg(target_os = "android")]
 mod runtime;
+mod schema;
 mod storage;
 
 use anyhow::{ensure, Result};

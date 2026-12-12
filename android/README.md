@@ -39,7 +39,7 @@ runner=dev.moss.memory.tests/dev.moss.memory.BinderTest
 "$adbvm" --check shell pidof dev.moss.memory
 ```
 
-Both phases call the signed service over AIDL. Only the service opens the Flat/L2 collection. The native build accepts a four-component FP32 vector on fact put. Use vectorSearch with vector, limit (1–20), scope and optional target. The query applies scope_key inside Zvec before top-K. It returns mode zvec_flat_l2 and items with distances. Editing without a replacement vector invalidates the previous one. A transactional SQLite queue tracks updates and deletes until Zvec flushes them.
+Both phases call the signed service over AIDL. Only the service opens the Flat/L2 collection. The native build accepts a four-component FP32 vector on fact put. Use vectorSearch with vector, limit (1–20), scope and optional target. The query applies scope_key inside Zvec before top-K. It returns mode zvec_flat_l2 and items with distances. A body change without a replacement vector invalidates the previous one. Metadata edits and scope moves preserve its FP32 payload. A transactional SQLite queue tracks updates and deletes until Zvec flushes them.
 
 On API 36 arm64-v8a the first coordinates for IDs 20 through 24 were 5, 1, 3, 0 and 2. Other coordinates and the query were zero. The assertions matched these ordered IDs.
 
@@ -81,3 +81,9 @@ SQLite WAL in credential-protected app storage holds explicit records, raw turns
 Search responses identify the actual engine. The official native path reports `zvec_jieba_bm25`. If the native query fails or the app was compiled without ZVEC_ROOT, the per-project smarthi/zvec-rust zvec-core 0.1.0 fallback reports `jieba_bm25`. The instrumentation engine argument makes unexpected fallback a failure. To test a standalone fallback build, unset ZVEC_ROOT before running build.sh and change the engine argument accordingly.
 
 Both paths work without inference. Scores are lexical and uncalibrated. src/models.rs defines provider interfaces only. No provider is configured and no network requests are made. Model-based hybrid ranking, offline consolidation, historical revision chains, retention and model upgrades remain open. No worker consumes the pending session flags. Idle release drops the store and indexes. Process-global tokenizer state can remain resident.
+
+## Storage and index updates
+
+Database schema 1 stores four finite little-endian IEEE 754 binary32 components per embedding (16 bytes). First open upgrades the original JSON table in one SQLite transaction. A malformed row aborts the entire upgrade. Preserve the original database before deploying. Old builds cannot read the new format.
+
+Mutations commit the source records and ID journals to WAL before returning. Inserts, changes and deletes for one ID share a pending entry. A worker runs after 32 committed operations or a 250 ms delayed callback while bound. Search synchronizes its own index before querying, including after a restart. Each flush acknowledges at most 32 IDs after native success. Shutdown can leave pending entries for the next access. Native keyword failures use the lexical fallback. Vector failures surface a storage error and remain retryable. Both top-K paths load ordered candidates in pages of 64 and enforce scope in SQL. Auto keyword queries retain topic overrides. Vector queries retain pure L2 ordering.

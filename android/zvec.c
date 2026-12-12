@@ -43,7 +43,14 @@ zvec_collection_t *ams_open(const char *path, bool create, bool vectors) {
 
 bool ams_write(zvec_collection_t *collection, const char *pk, const char *scope, const char *body, const float *vector) {
     size_t success = 0, errors = 0;
-    if (!body && !vector) return zvec_collection_delete(collection, &pk, 1, &success, &errors) == ZVEC_OK && !errors;
+    if (!body && !vector) {
+        zvec_write_result_t *results = NULL;
+        size_t count = 0;
+        bool ok = zvec_collection_delete_with_results(collection, &pk, 1, &results, &count) == ZVEC_OK
+            && count == 1 && (results[0].code == ZVEC_OK || results[0].code == ZVEC_ERROR_NOT_FOUND);
+        if (results) zvec_write_results_free(results, count);
+        return ok;
+    }
     zvec_doc_t *doc = zvec_doc_create();
     const zvec_doc_t *input = doc;
     if (!doc) return false;

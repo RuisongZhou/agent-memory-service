@@ -42,74 +42,112 @@ fn scope_key(p: &str) -> String {
         format!("proj:{p}")
     }
 }
-impl Index {
-    pub fn setup(db: &Connection) -> Result<()> {
-        db.execute_batch("CREATE TABLE IF NOT EXISTS pending_fts(id INTEGER PRIMARY KEY);
- CREATE TRIGGER IF NOT EXISTS queue_insert AFTER INSERT ON memory WHEN new.category='fact' BEGIN INSERT OR IGNORE INTO pending_fts VALUES(new.id); END;
- CREATE TRIGGER IF NOT EXISTS queue_delete AFTER DELETE ON memory WHEN old.category='fact' BEGIN INSERT OR IGNORE INTO pending_fts VALUES(old.id); END;
- CREATE TRIGGER IF NOT EXISTS queue_change AFTER UPDATE ON memory WHEN old.category='fact' OR new.category='fact' BEGIN INSERT OR IGNORE INTO pending_fts VALUES(new.id); END;")?;
-        Ok(())
+pub const BATCH: usize = 32;
+#[derive(Clone, Copy)]
+enum Kind {
+    Text,
+    Vector,
+}
+impl Kind {
+    fn pending(self, db: &Connection) -> Result<bool> {
+        let sql = match self {
+            Self::Text => "SELECT EXISTS(SELECT 1 FROM pending_fts)",
+            Self::Vector => "SELECT EXISTS(SELECT 1 FROM pending_vectors)",
+        };
+        Ok(db.query_row(sql, [], |r| r.get(0))?)
     }
-    fn open(db: &Connection) -> Result<Self> {
-        let path = format!("{}.zvec", db.path().unwrap());
+    fn open(self, db: &Connection) -> Result<Index> {
+        let (ext, rebuild) = match self {
+            Self::Text => (
+                "zvec",
+                "INSERT OR IGNORE INTO pending_fts SELECT id FROM memory WHERE category='fact'",
+            ),
+            Self::Vector => (
+                "flat4",
+                "INSERT OR IGNORE INTO pending_vectors SELECT id FROM embeddings",
+            ),
+        };
+        let path = format!("{}.{ext}", db.path().unwrap());
         let name = CString::new(path.as_str())?;
-        let existing = unsafe { ams_open(name.as_ptr(), false, false) };
-        if let Some(h) = NonNull::new(existing) {
-            return Ok(Self(h));
+        let create = !std::path::Path::new(&path).exists();
+        if create {
+            db.execute(rebuild, [])?;
         }
-        if std::path::Path::new(&path).exists() {
-            std::fs::remove_dir_all(&path)?;
-        }
-        db.execute(
-            "INSERT OR IGNORE INTO pending_fts SELECT id FROM memory WHERE category='fact'",
-            [],
-        )?;
-        let h = unsafe { ams_open(name.as_ptr(), true, false) };
-        Ok(Self(NonNull::new(h).ok_or(anyhow::anyhow!("open"))?))
+        let handle = unsafe { ams_open(name.as_ptr(), create, matches!(self, Self::Vector)) };
+        Ok(Index(NonNull::new(handle).ok_or(anyhow::anyhow!("open"))?))
     }
-    fn sync(&self, db: &Connection) -> Result<()> {
-        let mut stmt=db.prepare("SELECT q.id,m.p,m.body FROM pending_fts q LEFT JOIN memory m ON m.id=q.id AND m.category='fact'")?;
-        let mut rows = stmt.query([])?;
-        let mut changed = false;
-        while let Some(row) = rows.next()? {
-            let id = CString::new(row.get::<_, i64>(0)?.to_string())?;
-            let p = row.get::<_, Option<String>>(1)?;
-            let scope = CString::new(scope_key(p.as_deref().unwrap_or("")))?;
-            let text = row
-                .get::<_, Option<String>>(2)?
-                .map(CString::new)
-                .transpose()?;
-            ensure!(
-                unsafe {
-                    ams_write(
-                        self.0.as_ptr(),
-                        id.as_ptr(),
-                        scope.as_ptr(),
-                        text.as_ref().map_or(null(), |s| s.as_ptr()),
-                        null(),
-                    )
-                },
-                "write"
-            );
-            changed = true;
-        }
-        drop(rows);
-        if changed {
-            ensure!(
-                unsafe { zvec_collection_flush(self.0.as_ptr()) } == 0,
-                "flush"
-            );
-            db.execute("DELETE FROM pending_fts", [])?;
+
+    fn sync(self, db: &Connection, h: Handle) -> Result<()> {
+        let (select,ack)=match self{
+            Self::Text=>("SELECT q.id,m.p,m.body,NULL FROM pending_fts q LEFT JOIN memory m ON m.id=q.id AND m.category='fact' ORDER BY q.id LIMIT ?","DELETE FROM pending_fts WHERE id<=?"),
+            Self::Vector=>("SELECT q.id,m.p,NULL,e.data FROM pending_vectors q LEFT JOIN embeddings e ON e.id=q.id LEFT JOIN memory m ON m.id=q.id ORDER BY q.id LIMIT ?","DELETE FROM pending_vectors WHERE id<=?"),
+        };
+        // The worker owns the only connection. A failed write, flush or acknowledgement
+        // leaves the whole current page available for idempotent replay.
+        let mut stmt = db.prepare_cached(select)?;
+        loop {
+            let mut rows = stmt.query([BATCH])?;
+            let mut last = None;
+            let mut count = 0;
+            while let Some(row) = rows.next()? {
+                let id: i64 = row.get(0)?;
+                last = Some(id);
+                count += 1;
+                let pk = CString::new(id.to_string())?;
+                let p = row.get::<_, Option<String>>(1)?;
+                let scope = CString::new(scope_key(p.as_deref().unwrap_or("")))?;
+                let text = row
+                    .get::<_, Option<String>>(2)?
+                    .map(CString::new)
+                    .transpose()?;
+                let vector = row.get::<_, Option<[u8; 16]>>(3)?.map(schema::decode);
+                ensure!(
+                    unsafe {
+                        ams_write(
+                            h,
+                            pk.as_ptr(),
+                            scope.as_ptr(),
+                            text.as_ref().map_or(null(), |x| x.as_ptr()),
+                            vector.as_ref().map_or(null(), |x| x.as_ptr()),
+                        )
+                    },
+                    "index write"
+                );
+            }
+            drop(rows);
+            let Some(id) = last else { break };
+            ensure!(unsafe { zvec_collection_flush(h) } == 0, "index flush");
+            db.execute(ack, [id])?;
+            if count < BATCH {
+                break;
+            }
         }
         Ok(())
     }
 }
 impl Store {
-    pub fn sync_native(&mut self) -> Result<()> {
-        if self.native.is_none() {
-            self.native = Some(Index::open(&self.db)?);
+    fn ready(&mut self, kind: Kind) -> Result<Handle> {
+        let slot = match kind {
+            Kind::Text => &mut self.native,
+            Kind::Vector => &mut self.vectors,
+        };
+        if slot.is_none() {
+            *slot = Some(kind.open(&self.db)?)
         }
-        self.native.as_ref().unwrap().sync(&self.db)
+        let handle = slot.as_ref().unwrap().0.as_ptr();
+        if let Err(err) = kind.sync(&self.db, handle) {
+            *slot = None;
+            return Err(err);
+        }
+        Ok(handle)
+    }
+    pub fn background_sync(&mut self) {
+        for kind in [Kind::Text, Kind::Vector] {
+            if let Ok(true) = kind.pending(&self.db) {
+                // Best effort after durable commit. Reads retry and surface failures.
+                let _ = self.ready(kind);
+            }
+        }
     }
     pub fn native_hits(
         &mut self,
@@ -118,10 +156,10 @@ impl Store {
         current: &str,
         n: usize,
     ) -> Result<Vec<(i64, f64, bool)>> {
-        self.sync_native()?;
+        let h = self.ready(Kind::Text)?;
         let mut hits = vec![];
         let q = CString::new(q)?;
-        let h = self.native.as_ref().unwrap().0.as_ptr();
+
         for p in scopes {
             // Project identifiers are restricted to ASCII identifier characters at ingress.
             let filter = CString::new(format!("scope_key = '{}'", scope_key(p)))?;
@@ -154,65 +192,6 @@ impl Store {
 
 // A separate Flat collection keeps the lexical schema compatible with existing installations.
 impl Store {
-    fn vector_handle(&mut self) -> Result<Handle> {
-        if let Some(index) = &self.vectors {
-            return Ok(index.0.as_ptr());
-        }
-        let path = format!("{}.flat4", self.db.path().unwrap());
-        let create = !std::path::Path::new(&path).exists();
-        if create {
-            self.db.execute(
-                "INSERT OR IGNORE INTO pending_vectors SELECT id FROM embeddings",
-                [],
-            )?;
-        }
-        let path = CString::new(path)?;
-        let handle = unsafe { ams_open(path.as_ptr(), create, true) };
-        self.vectors = Some(Index(
-            NonNull::new(handle).ok_or(anyhow::anyhow!("vector open"))?,
-        ));
-        Ok(handle)
-    }
-
-    pub fn flush_pending_vectors(&mut self) -> Result<()> {
-        if !self
-            .db
-            .query_row("SELECT EXISTS(SELECT 1 FROM pending_vectors)", [], |r| {
-                r.get::<_, bool>(0)
-            })?
-        {
-            return Ok(());
-        }
-        let h = self.vector_handle()?;
-        let mut stmt=self.db.prepare("SELECT q.id, m.p, e.data FROM pending_vectors q LEFT JOIN embeddings e ON e.id=q.id LEFT JOIN memory m ON m.id=q.id")?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let id = CString::new(row.get::<_, i64>(0)?.to_string())?;
-            let p = row.get::<_, Option<String>>(1)?;
-            let scope = CString::new(scope_key(p.as_deref().unwrap_or("")))?;
-            let v = row
-                .get::<_, Option<String>>(2)?
-                .map(|s| serde_json::from_str::<[f32; 4]>(&s))
-                .transpose()?;
-            ensure!(
-                unsafe {
-                    ams_write(
-                        h,
-                        id.as_ptr(),
-                        scope.as_ptr(),
-                        null(),
-                        v.as_ref().map_or(null(), |v| v.as_ptr()),
-                    )
-                },
-                "vector write"
-            );
-        }
-        drop(rows);
-        ensure!(unsafe { zvec_collection_flush(h) } == 0, "vector flush");
-        self.db.execute("DELETE FROM pending_vectors", [])?;
-        Ok(())
-    }
-
     pub fn vector_search(
         &mut self,
         vector: &[f32; 4],
@@ -220,8 +199,7 @@ impl Store {
         global: bool,
         n: usize,
     ) -> Result<Value> {
-        let h = self.vector_handle()?;
-        self.flush_pending_vectors()?;
+        let h = self.ready(Kind::Vector)?;
         let filter = CString::new(if p == "*" {
             String::new()
         } else if global && !p.is_empty() {
@@ -243,12 +221,10 @@ impl Store {
             )
         };
         ensure!(count >= 0, "vector query");
-        let mut items = vec![];
-        for i in 0..count as usize {
-            let mut item = self.item(ids[i])?;
-            item["distance"] = json!(scores[i]);
-            items.push(item);
-        }
+        let hits: Vec<_> = (0..count as usize)
+            .map(|i| (ids[i], scores[i] as f64, false))
+            .collect();
+        let items = self.hydrate(&hits, p, global, n, "distance")?;
         Ok(json!({"mode":"zvec_flat_l2","items":items}))
     }
 }

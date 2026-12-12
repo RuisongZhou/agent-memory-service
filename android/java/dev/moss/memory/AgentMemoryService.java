@@ -10,6 +10,8 @@ public final class AgentMemoryService extends Service {
     static { System.loadLibrary("memory_service"); }
     private static native String runNative(String path, String input);
     private static native void releaseNative();
+    private static native void flushNative();
+    private final Runnable flush = AgentMemoryService::flushNative;
 
     private final HandlerThread thread = new HandlerThread("memory");
     private Handler worker;
@@ -46,7 +48,11 @@ public final class AgentMemoryService extends Service {
                     JSONObject req = new JSONObject(input);
                     req.put("sessionId", auth.sessionId);
                     req.put("projectId", auth.projectId == null ? "" : auth.projectId);
-                    return runNative(getNoBackupFilesDir() + "/memory.db", req.toString());
+                    String result = runNative(getNoBackupFilesDir() + "/memory.db", req.toString());
+                    String op = req.optString("op");
+                    if (("put".equals(op) || "delete".equals(op) || "purgeProject".equals(op))
+                            && !worker.hasCallbacks(flush)) worker.postDelayed(flush, 250);
+                    return result;
                 } catch (JSONException e) {
                     return "{\"error\":\"INVALID\"}";
                 } finally {

@@ -10,6 +10,8 @@ pub struct Store {
     pub native: Option<native::Index>,
     #[cfg(native_zvec)]
     pub vectors: Option<native::Index>,
+    #[cfg(native_zvec)]
+    writes: usize,
     pub indexes: HashMap<String, FtsIndex>,
 }
 pub struct Entry<'a> {
@@ -29,46 +31,32 @@ pub fn root(p: &str) -> String {
 }
 impl Store {
     pub fn open(path: &str) -> Result<Self> {
-        let db = Connection::open(path)?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE;
- CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY AUTOINCREMENT,p TEXT NOT NULL,category TEXT,body TEXT,topic TEXT,session TEXT,rev INTEGER,hash TEXT,UNIQUE(p,hash));
- CREATE TABLE IF NOT EXISTS embeddings(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS pending_vectors(id INTEGER PRIMARY KEY);
- CREATE TRIGGER IF NOT EXISTS enqueue_embedding AFTER INSERT ON embeddings BEGIN
-   INSERT OR IGNORE INTO pending_vectors VALUES(new.id); END;
- CREATE TRIGGER IF NOT EXISTS remove_embedding AFTER DELETE ON embeddings BEGIN
-   INSERT OR IGNORE INTO pending_vectors VALUES(old.id); END;
- CREATE TRIGGER IF NOT EXISTS forget_vector AFTER DELETE ON memory BEGIN DELETE FROM embeddings WHERE id=old.id; END;
- CREATE TRIGGER IF NOT EXISTS reset_vector AFTER UPDATE ON memory BEGIN DELETE FROM embeddings WHERE id=old.id; END;
- CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,p TEXT,session TEXT,user TEXT,answer TEXT,at INTEGER DEFAULT(unixepoch()));
- CREATE INDEX IF NOT EXISTS source ON turns(p,session,id);
- CREATE TABLE IF NOT EXISTS sessions(p TEXT,session TEXT,last_active_at INTEGER,phase1 TEXT,phase2 TEXT,PRIMARY KEY(p,session));
- CREATE TABLE IF NOT EXISTS derived(p TEXT PRIMARY KEY,checksum TEXT,data BLOB);
- CREATE TRIGGER IF NOT EXISTS invalidate_insert AFTER INSERT ON memory BEGIN DELETE FROM derived WHERE p=new.p; END;
- CREATE TRIGGER IF NOT EXISTS invalidate_update AFTER UPDATE ON memory BEGIN DELETE FROM derived WHERE p IN(old.p,new.p); END;
- CREATE TRIGGER IF NOT EXISTS invalidate_delete AFTER DELETE ON memory BEGIN DELETE FROM derived WHERE p=old.p; END;")?;
-        #[cfg(native_zvec)]
-        native::Index::setup(&db)?;
+        let mut db = Connection::open(path)?;
+        schema::initialize(&mut db)?;
         Ok(Self {
             #[cfg(native_zvec)]
             native: None,
             #[cfg(native_zvec)]
             vectors: None,
+            #[cfg(native_zvec)]
+            writes: 0,
             db,
             indexes: HashMap::new(),
         })
     }
-    fn invalidate(&mut self, p: &str) {
-        self.indexes.remove(p);
-        // SQL is committed first. Unflushed IDs remain in the journal for the next access.
+    fn committed(&mut self) {
         #[cfg(native_zvec)]
-        if self.sync_native().is_err() {
-            self.native = None;
+        {
+            self.writes += 1;
+            if self.writes >= native::BATCH {
+                self.flush_indexes();
+            }
         }
-        #[cfg(native_zvec)]
-        if self.flush_pending_vectors().is_err() {
-            self.vectors = None;
-        }
+    }
+    #[cfg(native_zvec)]
+    pub fn flush_indexes(&mut self) {
+        self.writes = 0;
+        self.background_sync();
     }
     pub fn put(&mut self, p: &str, id: i64, rev: i64, e: Entry) -> Result<Value> {
         let hash = hex_hash(
@@ -79,16 +67,33 @@ impl Store {
                 .to_lowercase(),
         );
         let tx = self.db.transaction()?;
-        if id != 0 {
+        let fts_changed = if id != 0 {
             let current = tx
                 .query_row(
-                    "SELECT rev FROM memory WHERE p=? AND id=?",
+                    "SELECT rev,category,body FROM memory WHERE p=? AND id=?",
                     params![p, id],
-                    |r| r.get::<_, i64>(0),
+                    |r| {
+                        Ok((
+                            r.get::<_, i64>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                        ))
+                    },
                 )
                 .optional()?;
-            ensure!(current == Some(rev), "CONFLICT");
-        }
+            let (version, category, body) = current.ok_or(anyhow::anyhow!("CONFLICT"))?;
+            ensure!(version == rev, "CONFLICT");
+            // An omitted vector on a metadata-only edit is still valid. A changed
+            // body needs a replacement. Supplied vectors are compared bytewise below.
+            if e.vector.is_none() && category == "fact" && (body != e.text || e.category != "fact")
+            {
+                tx.execute("DELETE FROM embeddings WHERE id=?", [id])?;
+            }
+            (category == "fact" || e.category == "fact")
+                && (category != e.category || body != e.text || p != e.project)
+        } else {
+            e.category == "fact"
+        };
         if let Some((other, v)) = tx
             .query_row(
                 "SELECT id,rev FROM memory WHERE p=? AND hash=? AND id<>?",
@@ -112,13 +117,16 @@ impl Store {
         };
         if let Some(v) = e.vector {
             tx.execute(
-                "INSERT INTO embeddings(id,data) VALUES(?,?)",
-                params![id, serde_json::to_string(&v)?],
+                "INSERT INTO embeddings(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data WHERE data<>excluded.data",
+                params![id, schema::encode(v)],
             )?;
         }
         tx.commit()?;
-        self.invalidate(p);
-        self.indexes.remove(e.project);
+        if fts_changed {
+            self.indexes.remove(p);
+            self.indexes.remove(e.project);
+        }
+        self.committed();
         Ok(json!({"memoryId":id,"newRevision":rev+1}))
     }
     pub fn delete(&mut self, p: &str, id: i64, rev: i64) -> Result<Value> {
@@ -129,7 +137,8 @@ impl Store {
             )? == 1,
             "CONFLICT"
         );
-        self.invalidate(p);
+        self.indexes.remove(p);
+        self.committed();
         Ok(json!({"newRevision":rev+1}))
     }
     pub fn purge(&mut self, p: &str) -> Result<Value> {
@@ -138,7 +147,8 @@ impl Store {
             tx.execute(&format!("DELETE FROM {table} WHERE p=?"), [p])?;
         }
         tx.commit()?;
-        self.invalidate(p);
+        self.indexes.remove(p);
+        self.committed();
         Ok(json!({"ack":true}))
     }
     pub fn record(&mut self, p: &str, s: &str, user: &str, answer: &str) -> Result<Value> {
@@ -154,11 +164,59 @@ impl Store {
         tx.commit()?;
         Ok(json!({"ack":true}))
     }
+    fn record_value(r: &rusqlite::Row, id: i64) -> rusqlite::Result<Value> {
+        let p: String = r.get(0)?;
+        Ok(
+            json!({"memoryId":id,"projectId":p,"label":if p.is_empty(){"[Global]"}else{"[Project]"},
+            "uri":format!("{}/{id}",root(&p)),"category":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?,
+            "topic":r.get::<_,String>(3)?,"revision":r.get::<_,i64>(4)?,"origin":"explicit","status":"current"}),
+        )
+    }
     pub fn item(&self, id: i64) -> Result<Value> {
-        Ok(self.db.query_row("SELECT p,category,body,topic,rev FROM memory WHERE id=?",[id],|r|{
- let p:String=r.get(0)?;
- Ok(json!({"memoryId":id,"projectId":p,"label":if p.is_empty(){"[Global]"}else{"[Project]"},"uri":format!("{}/{id}",root(&p)),"category":r.get::<_,String>(1)?,"text":r.get::<_,String>(2)?,"topic":r.get::<_,String>(3)?,"revision":r.get::<_,i64>(4)?,"origin":"explicit","status":"current"}))
- })?)
+        Ok(self.db.query_row(
+            "SELECT p,category,body,topic,rev FROM memory WHERE id=?",
+            [id],
+            |r| Self::record_value(r, id),
+        )?)
+    }
+    // json_each preserves the candidate ordinal without a variable-length SQL statement.
+    // Keep scores in Rust so the conversion to JSON never changes their precision.
+    pub fn hydrate(
+        &self,
+        hits: &[(i64, f64, bool)],
+        p: &str,
+        global: bool,
+        limit: usize,
+        metric: &str,
+    ) -> Result<Vec<Value>> {
+        let mut result = Vec::new();
+        let mut stmt=self.db.prepare_cached("SELECT /*hydrate*/ m.p,m.category,m.body,m.topic,m.rev,j.key
+            FROM json_each(?1) j JOIN memory m ON m.id=j.value
+            WHERE m.category='fact' AND (?2='*' OR m.p=?2 OR (?3 AND m.p=''))
+              AND NOT (?4 AND m.p='' AND m.topic<>'' AND EXISTS(
+                SELECT 1 FROM memory x WHERE x.p=?2 AND x.category='fact' AND x.topic<>'' AND x.topic=m.topic))
+            ORDER BY j.key LIMIT ?5")?;
+        let shadow = metric == "score" && global && !p.is_empty();
+        for page in hits.chunks(64) {
+            let ids: Vec<i64> = page.iter().map(|h| h.0).collect();
+            let mut rows = stmt.query(params![
+                serde_json::to_string(&ids)?,
+                p,
+                global,
+                shadow,
+                limit - result.len()
+            ])?;
+            while let Some(row) = rows.next()? {
+                let (id, score, _) = page[row.get::<_, usize>(5)?];
+                let mut item = Self::record_value(row, id)?;
+                item[metric] = json!(score);
+                result.push(item);
+            }
+            if result.len() == limit {
+                break;
+            }
+        }
+        Ok(result)
     }
     pub fn instructions(&self, p: &str) -> Result<Value> {
         let mut stmt=self.db.prepare("SELECT id FROM memory WHERE category='instruction' AND p IN ('',?1) ORDER BY p=?1 DESC,id DESC")?;
@@ -226,5 +284,93 @@ impl Store {
         Ok(
             json!({"untrusted":format!("<untrusted_dialogue>{data}</untrusted_dialogue>"),"nextCursor":next}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn queues(db: &Store) -> Result<(usize, usize)> {
+        Ok(db.db.query_row(
+            "SELECT (SELECT count(*) FROM pending_fts),(SELECT count(*) FROM pending_vectors)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
+    }
+    fn clear(db: &Store) -> Result<()> {
+        db.db
+            .execute_batch("DELETE FROM pending_fts;DELETE FROM pending_vectors;")?;
+        Ok(())
+    }
+    #[test]
+    fn incremental_fields_and_scope_move() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        let mut req =
+            json!({"op":"put","sessionId":"s","category":"fact","text":"one","vector":[0,1,2,3]});
+        db.handle(&req.to_string())?;
+        assert_eq!(queues(&db)?, (1, 1));
+        clear(&db)?;
+        req["memoryId"] = json!(1);
+        for (rev, topic) in [(1, "a"), (2, "b")] {
+            req["expectedRevision"] = json!(rev);
+            req["topic"] = json!(topic);
+            db.handle(&req.to_string())?;
+            req.as_object_mut().unwrap().remove("vector");
+        }
+        assert_eq!(queues(&db)?, (0, 0));
+        req["expectedRevision"] = json!(3);
+        req["text"] = json!("two");
+        req["vector"] = json!([0, 1, 2, 3]);
+        db.handle(&req.to_string())?;
+        assert_eq!(queues(&db)?, (1, 0));
+        clear(&db)?;
+        req["expectedRevision"] = json!(4);
+        req["vector"] = json!([4, 3, 2, 1]);
+        db.handle(&req.to_string())?;
+        assert_eq!(queues(&db)?, (0, 1));
+        db.db.execute(
+            "INSERT INTO embeddings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            [schema::encode([0.0; 4])],
+        )?;
+        assert_eq!(queues(&db)?, (0, 1));
+        clear(&db)?;
+        req["expectedRevision"] = json!(5);
+        req["destination"] = json!("alpha");
+        req.as_object_mut().unwrap().remove("vector");
+        db.handle(&req.to_string())?;
+        assert_eq!(queues(&db)?, (1, 1));
+        assert!(db.delete("", 1, 6).is_err());
+        db.delete("alpha", 1, 6)?;
+        assert_eq!(queues(&db)?, (1, 1));
+        Ok(())
+    }
+    #[test]
+    fn batch_keeps_order_scores_filters_and_shadowing() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        for (p, t) in [
+            ("", "lang"),
+            ("B", "private"),
+            ("A", "lang"),
+            ("", "public"),
+        ] {
+            db.handle(&json!({"op":"put","sessionId":"s","projectId":p,"category":"fact","topic":t,"text":t}).to_string())?;
+        }
+        let hits = [
+            (2, 9., false),
+            (1, 8., false),
+            (99, 7., false),
+            (4, 0.75, false),
+            (3, 0.125, true),
+        ];
+        let items = db.hydrate(&hits, "A", true, 10, "score")?;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["memoryId"], 4);
+        assert_eq!(items[1]["score"], 0.125);
+        assert_eq!(
+            db.hydrate(&hits, "A", false, 10, "distance")?[0]["memoryId"],
+            3
+        );
+        assert_eq!(db.hydrate(&hits, "", false, 10, "score")?.len(), 2);
+        Ok(())
     }
 }

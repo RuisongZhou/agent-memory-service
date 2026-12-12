@@ -45,3 +45,11 @@ pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_releaseNative(_: 
         mallopt(-101, 0); // Bionic M_PURGE
     }
 }
+
+#[no_mangle]
+pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_flushNative(_: JNIEnv, _: JClass) {
+    #[cfg(native_zvec)]
+    if let Some(db) = DB.lock().unwrap().as_mut() {
+        db.flush_indexes()
+    }
+}
