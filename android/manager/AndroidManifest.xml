@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.moss.memory.manager">
+    <uses-permission android:name="dev.moss.memory.BIND"/>
+    <queries><package android:name="dev.moss.memory"/></queries>
+    <application android:allowBackup="false" android:label="记忆管理"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="dev.moss.memory.MemoryActivity" android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

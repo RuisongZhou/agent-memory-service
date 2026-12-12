@@ -241,17 +241,28 @@ impl Store {
         }
         Ok(json!({"instructions":items}))
     }
-    pub fn browse(&self, p: &str, g: bool, c: i64, n: usize) -> Result<Value> {
-        let mut stmt=self.db.prepare("SELECT id FROM memory WHERE id>? AND (?='*' OR p=? OR (? AND p='')) ORDER BY id LIMIT ?")?;
-        let mut ids = stmt
-            .query_map(params![c, p, p, g, n + 1], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<i64>>>()?;
-        let next = (ids.len() > n).then(|| ids[n - 1]);
-        ids.truncate(n);
-        let items = ids
-            .into_iter()
-            .map(|id| self.item(id))
-            .collect::<Result<Vec<_>>>()?;
+    pub fn projects(&self) -> Result<Value> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT DISTINCT p FROM memory WHERE p<>'' ORDER BY p LIMIT 200")?;
+        let projects = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(json!({"projects":projects}))
+    }
+    pub fn browse(&self, p: &str, g: bool, c: i64, n: usize, query: &str) -> Result<Value> {
+        let mut stmt = self.db.prepare(
+            "SELECT p,category,body,topic,rev,id FROM memory WHERE id>?1
+            AND (?2='*' OR p=?2 OR (?3 AND p='')) AND (?4='' OR instr(lower(body),lower(?4))>0)
+            ORDER BY id LIMIT ?5",
+        )?;
+        let mut items = stmt
+            .query_map(params![c, p, g, query, n + 1], |r| {
+                Self::record_value(r, r.get(5)?)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let next = (items.len() > n).then(|| items[n - 1]["memoryId"].clone());
+        items.truncate(n);
         Ok(json!({"items":items,"nextCursor":next}))
     }
     pub fn read(&self, p: &str, id: i64, level: u8, c: i64) -> Result<Value> {

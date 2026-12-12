@@ -62,7 +62,10 @@ enum Action {
         target: Option<String>,
         limit: usize,
     },
+    Projects,
     Browse {
+        #[serde(default)]
+        query: String,
         #[serde(default)]
         scope: Scope,
         target: Option<String>,
@@ -197,15 +200,22 @@ impl Store {
                 let (s, g) = filter(scope, p, target)?;
                 self.vector_search(&vector, &s, g, limit)
             }
+            Action::Projects => self.projects(),
             Action::Browse {
+                query,
                 scope,
                 target,
                 cursor,
                 limit,
             } => {
-                ensure!(cursor >= 0 && (1..=20).contains(&limit), "INVALID");
+                ensure!(
+                    cursor >= 0
+                        && (1..=20).contains(&limit)
+                        && (query.is_empty() || valid(&query, 512)),
+                    "INVALID"
+                );
                 let (s, g) = filter(scope, p, target)?;
-                self.browse(&s, g, cursor, limit)
+                self.browse(&s, g, cursor, limit, &query)
             }
             Action::Record { user, answer } => {
                 ensure!(valid(&user, 8192) && valid(&answer, 8192), "INVALID");
@@ -344,6 +354,32 @@ mod tests {
                 .query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))?,
             0
         );
+        Ok(())
+    }
+
+    #[test]
+    fn management_search_is_literal_paged_and_scope_bound() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        for (p, kind, text) in [
+            ("a", "instruction", "甲%Git"),
+            ("a", "fact", "乙%git"),
+            ("b", "fact", "丙%git"),
+            ("", "fact", "丁%git"),
+            ("a", "fact", "戊git"),
+        ] {
+            call(&mut db, p, json!({"op":"put","category":kind,"text":text}))?;
+        }
+        assert_eq!(
+            call(&mut db, "", json!({"op":"projects"}))?["projects"],
+            json!(["a", "b"])
+        );
+        let mut req = json!({"op":"browse","scope":"project","query":"%git","limit":1,"cursor":0});
+        let first = call(&mut db, "a", req.clone())?;
+        assert_eq!(first["items"][0]["text"], "甲%Git");
+        req["cursor"] = first["nextCursor"].clone();
+        let second = call(&mut db, "a", req)?;
+        assert_eq!(second["items"][0]["text"], "乙%git");
+        assert!(second["nextCursor"].is_null());
         Ok(())
     }
 }

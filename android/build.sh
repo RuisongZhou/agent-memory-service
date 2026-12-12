@@ -16,10 +16,18 @@ key="$out/debug.jks"
 if [[ ! -f "$key" ]]; then
     keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 3650 -dname CN=LocalDebug
 fi
-for name in service test; do
+apps=(service test)
+if [[ ${MANAGER:-0} == 1 ]]; then apps+=(manager); fi
+for name in "${apps[@]}"; do
     dir="$work/$name"
     mkdir -p "$dir/classes"
-    if [[ $name = service ]]; then
+    assets=()
+    if [[ $name = manager ]]; then
+        manifest=manager/AndroidManifest.xml
+        src=manager/MemoryActivity.java
+        (cd ../web && npm run build -- --mode manager --outDir "$dir/ui")
+        assets=(-A "$dir/ui")
+    elif [[ $name = service ]]; then
         manifest=AndroidManifest.xml
         src=java/dev/moss/memory/AgentMemoryService.java
         mkdir -p "$dir/lib/arm64-v8a"
@@ -42,7 +50,7 @@ for name in service test; do
     javac -source 8 -target 8 -bootclasspath "$platform/android.jar:$V/sdk/android-16/core-lambda-stubs.jar" -d "$dir/classes" "$src" "$work"/gen/dev/moss/memory/*.java
     jar cf "$dir/classes.jar" -C "$dir/classes" .
     d8 --min-api 30 --lib "$platform/android.jar" --output "$dir" "$dir/classes.jar"
-    aapt2 link -I "$platform/android.jar" --manifest "$manifest" --min-sdk-version 30 --target-sdk-version 36 -o "$dir/raw.apk"
+    aapt2 link -I "$platform/android.jar" --manifest "$manifest" --min-sdk-version 30 --target-sdk-version 36 ${assets[@]+"${assets[@]}"} -o "$dir/raw.apk"
     (cd "$dir"; zip -q raw.apk classes.dex; if [[ -d lib ]]; then zip -q raw.apk lib/arm64-v8a/*.so; fi)
     zipalign -f 4 "$dir/raw.apk" "$dir/aligned.apk"
     apksigner sign --ks "$key" --ks-pass pass:android --out "$out/$name.apk" "$dir/aligned.apk"

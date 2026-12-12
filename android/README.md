@@ -87,3 +87,19 @@ Both paths work without inference. Scores are lexical and uncalibrated. src/mode
 Database schema 1 stores four finite little-endian IEEE 754 binary32 components per embedding (16 bytes). First open upgrades the original JSON table in one SQLite transaction. A malformed row aborts the entire upgrade. Preserve the original database before deploying. Old builds cannot read the new format.
 
 Mutations commit the source records and ID journals to WAL before returning. Inserts, changes and deletes for one ID share a pending entry. A worker runs after 32 committed operations or a 250 ms delayed callback while bound. Search synchronizes its own index before querying, including after a restart. Each flush acknowledges at most 32 IDs after native success. Shutdown can leave pending entries for the next access. Native keyword failures use the lexical fallback. Vector failures surface a storage error and remain retryable. Both top-K paths load ordered candidates in pages of 64 and enforce scope in SQL. Auto keyword queries retain topic overrides. Vector queries retain pure L2 ordering.
+
+## Offline memory manager
+
+Install Node.js 22.12+ and run `(cd web && npm ci)` once. With V and ZVEC_ROOT configured as above, build and install the service and its client together.
+
+```sh
+MANAGER=1 bash android/build.sh
+adbvm="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
+"$adbvm" --check install -r "$V/cache/ams/service.apk"
+"$adbvm" --check install -r "$V/cache/ams/manager.apk"
+"$adbvm" --check shell am start -n dev.moss.memory.manager/dev.moss.memory.MemoryActivity
+```
+
+Open **记忆管理** from the launcher. Global and project lists are separate. Choose a known project or enter its ID (the picker suggests up to 200). Search matches literal substrings of facts and instructions, ignoring ASCII case. Tap a record to view or edit it. Deletion requires confirmation. If another client changed the revision, preserve your draft and refresh before editing again.
+
+The manager is a separate, same-signature APK with bundled WebUI assets. It requests only the service binding permission and uses no network listener. The service accepts an optional query on browse and a projects request. Existing callers can omit the query. The manager does not supply embeddings. A body edit invalidates an old vector until a producer replaces it. Run instrumentation only against isolated synthetic databases.
