@@ -1,7 +1,6 @@
 # Secrets and machine settings
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 .DS_Store
@@ -31,16 +30,12 @@
 *.ot
 *.tflite
 
-# Downloaded datasets and generated runtime state
-/eval/data/*.json
+# Local state and Android builds
 /results/
-/eval/results/
-/eval/stores/
-/eval/pilot-plan*.json
-**/*-store/
-# The storage crate is source, not a generated store.
-!crates/memory-store/
-**/mem0-stores/
+*.jks
+*.keystore
+*.apk
+*.aab
 *.sqlite*
 *.db
 *.log

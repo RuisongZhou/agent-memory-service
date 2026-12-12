@@ -14,7 +14,6 @@
 
   --animate-fade-in: fade-in 150ms ease-out;
   --animate-dialog-in: dialog-in 150ms ease-out;
-  --animate-drawer-in: drawer-in 200ms ease-out;
 }
 
 @keyframes fade-in {
@@ -22,9 +21,6 @@
 }
 @keyframes dialog-in {
   from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
-}
-@keyframes drawer-in {
-  from { transform: translateX(-100%); }
 }
 
 html {
@@ -43,11 +39,6 @@ select {
   background-position: right 0.5rem center;
   background-repeat: no-repeat;
   background-size: 1rem;
-}
-
-/* Inline code in prose; blocks (`Pre`) style themselves. */
-:not(pre) > code {
-  @apply rounded bg-zinc-100 px-1 py-0.5 font-mono text-[0.85em] text-zinc-800;
 }
 
 @media (prefers-reduced-motion: reduce) {

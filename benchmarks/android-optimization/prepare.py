@@ -1,15 +1,13 @@
 """Instrument an external snapshot, never the application workspace."""
-import sys,shutil,tarfile,os
+import sys,tarfile,os
 from pathlib import Path
 here=Path(__file__).resolve().parent
-root=here.parents[1]
 out=Path(sys.argv[1])
 version,package=sys.argv[2:]
 src=out/"src"
 src.mkdir(parents=True,exist_ok=False)
 with tarfile.open(out.parent/version/'source.tgz') as t:
     t.extractall(src,filter="data")
-shutil.copytree(root/'crates',src/'crates')
 os.chdir(src/'android')
 def change(path,a,b):
     p=Path(path)
