@@ -1,0 +1,8 @@
+export JAVA_HOME="$V/sdk/amazon-corretto-17.jdk/Contents/Home"
+export PATH="$JAVA_HOME/bin:$V/sdk/android-16:$HOME/.cargo/bin:$PATH"
+export TMPDIR="$V/tmp/" CARGO_TARGET_DIR="$V/cache/target" CARGO_HOME="$V/cache/cargo"
+bin="$V/sdk/android-ndk-r27c/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+export CC_aarch64_linux_android="$bin/aarch64-linux-android28-clang"
+export AR_aarch64_linux_android="$bin/llvm-ar"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"

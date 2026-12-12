@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "android",
     "crates/memory-service",
     "crates/memory-config",
     "crates/memory-engine",

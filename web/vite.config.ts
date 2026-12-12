@@ -29,8 +29,9 @@ const daemon: ProxyOptions = {
   configure: (proxy) => proxy.on('proxyReq', (req) => req.removeHeader('origin')),
 }
 
-export default defineConfig({
-  base: '/ui/',
+export default defineConfig(({ mode }) => ({
+  base: mode === 'manager' ? './' : '/ui/',
+  build: mode === 'manager' ? { rolldownOptions: { input: 'manager.html' } } : {},
   plugins: [react(), tailwindcss(), versionFile()],
   server: { proxy: { '/v1': daemon, '/admin': daemon, '/health': daemon } },
-})
+}))

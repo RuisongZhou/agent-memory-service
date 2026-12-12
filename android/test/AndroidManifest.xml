@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.moss.memory.tests">
+    <uses-permission android:name="dev.moss.memory.BIND"/>
+    <queries><package android:name="dev.moss.memory"/></queries>
+    <application/>
+    <instrumentation android:name="dev.moss.memory.BinderTest" android:targetPackage="dev.moss.memory.tests"/>
+</manifest>
