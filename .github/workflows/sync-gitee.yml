@@ -1,0 +1,32 @@
+name: Sync to Gitee
+
+on: push
+
+permissions: {}
+
+jobs:
+  sync:
+    if: github.repository == 'RuisongZhou/agent-memory-service' && !github.event.deleted && vars.GITEE_KNOWN_HOSTS != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Fetch the current public ref without checking out or executing repository code.
+      - name: Fetch branch or tag
+        run: |
+          git init --bare source.git
+          git -C source.git fetch --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_REF:$GITHUB_REF"
+
+      - name: Push one ref without force or pruning
+        working-directory: source.git
+        env:
+          SYNC_KEY: ${{ secrets.GITEE_SYNC_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.GITEE_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "${SYNC_KEY:?Missing GITEE_SYNC_SSH_KEY}" > "$dir/key"
+          printf '%s\n' "${KNOWN_HOSTS:?Missing verified GITEE_KNOWN_HOSTS}" > "$dir/known_hosts"
+          unset SYNC_KEY
+          export GIT_SSH_COMMAND="ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -i $dir/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts"
+          git push git@gitee.com:openkylin/agent-memory-service.git "$GITHUB_REF:$GITHUB_REF"
