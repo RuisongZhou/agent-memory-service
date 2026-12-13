@@ -1,20 +1,40 @@
 name: Sync to Gitee
 
-on: push
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [Gitee push notification]
+    types: [completed]
 
 permissions: {}
 
 jobs:
   sync:
-    if: github.repository == 'RuisongZhou/agent-memory-service' && !github.event.deleted && vars.GITEE_KNOWN_HOSTS != ''
+    if: >-
+      github.repository == 'RuisongZhou/agent-memory-service' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && !github.event.deleted) ||
+       (github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success'))
+    environment: gitee-sync
+    env:
+      SOURCE_REF: ${{ github.event_name == 'push' && github.ref || github.event.workflow_run.display_title }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # Fetch the current public ref without checking out or executing repository code.
       - name: Fetch branch or tag
         run: |
+          # Treat notification metadata as untrusted. Never run branch code or consume artifacts.
+          git check-ref-format "$SOURCE_REF"
+          case "$SOURCE_REF" in
+            refs/heads/*|refs/tags/*) ;;
+            *) exit 1 ;;
+          esac
           git init --bare source.git
-          git -C source.git fetch --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_REF:$GITHUB_REF"
+          git -C source.git fetch --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$SOURCE_REF:$SOURCE_REF"
 
       - name: Push one ref without force or pruning
         working-directory: source.git
@@ -29,4 +49,9 @@ jobs:
           printf '%s\n' "${KNOWN_HOSTS:?Missing verified GITEE_KNOWN_HOSTS}" > "$dir/known_hosts"
           unset SYNC_KEY
           export GIT_SSH_COMMAND="ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -i $dir/key -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts"
-          git push git@gitee.com:openkylin/agent-memory-service.git "$GITHUB_REF:$GITHUB_REF"
+          target=git@gitee.com:openkylin/agent-memory-service.git
+          git push "$target" "$SOURCE_REF:$SOURCE_REF"
+          expected=$(git rev-parse --verify "$SOURCE_REF")
+          actual=$(git ls-remote --refs "$target" "$SOURCE_REF")
+          test "$actual" = "$expected"$'\t'"$SOURCE_REF"
+          printf 'Verified %s at %s\n' "$SOURCE_REF" "$expected"
