@@ -36,6 +36,10 @@
 *.keystore
 *.apk
 *.aab
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+.kotlin/
 *.sqlite*
 *.db
 *.log

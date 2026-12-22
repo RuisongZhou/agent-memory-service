@@ -8,7 +8,7 @@ use std::sync::Mutex;
 static DB: Mutex<Option<Store>> = Mutex::new(None);
 
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_runNative(
+pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
     mut env: JNIEnv,
     _: JClass,
     path: JString,
@@ -36,7 +36,7 @@ pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_runNative(
         .unwrap_or(std::ptr::null_mut())
 }
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_releaseNative(_: JNIEnv, _: JClass) {
+pub extern "system" fn Java_dev_moss_memory_MemoryEngine_releaseNative(_: JNIEnv, _: JClass) {
     *DB.lock().unwrap() = None;
     unsafe {
         extern "C" {
@@ -47,7 +47,7 @@ pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_releaseNative(_: 
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_flushNative(_: JNIEnv, _: JClass) {
+pub extern "system" fn Java_dev_moss_memory_MemoryEngine_flushNative(_: JNIEnv, _: JClass) {
     #[cfg(native_zvec)]
     if let Some(db) = DB.lock().unwrap().as_mut() {
         db.flush_indexes()

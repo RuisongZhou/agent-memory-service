@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "uri",
+    "level"
+  ],
+  "properties": {
+    "uri": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "搜索结果或规则中的 uri"
+    },
+    "level": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "0 摘要，1 详情，2 来源会话的问答"
+    },
+    "cursor": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "问答的续读位置，取上一页的 nextCursor"
+    }
+  }
+}

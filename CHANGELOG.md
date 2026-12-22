@@ -4,4 +4,7 @@
 
 - The main branch targets ARM64 Android. The service and local manager use signed Binder calls. See [build and install](android/README.md).
 - Back up the Android database before upgrading. First open converts old JSON embeddings to little-endian FP32 in a transaction. Restoring an older build requires the original database.
+- Agents can use memories of the current project and global ones through [AgentRuntimeService](android/README.md#calls-through-agentruntimeservice). The signed Binder interface is unchanged, except that `record` accepts an optional `idempotencyKey`.
+- The APKs need Android 14 (API 34) and are packaged with Gradle. Building needs `ANDROID_HOME` and a checkout of agent-runtime-service. `make apk` and the output paths stay the same.
+- First open upgrades the database to schema 2 and keeps all records. Back it up first, as older builds refuse schema 2.
 - The Linux implementation and previous changelog remain on [legacy/linux](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) at `0813a53d802117ceb0cbf39690842b0fba9ca5b3`. To work on that version separately, run `git fetch origin legacy/linux` followed by `git worktree add --detach ../memory-linux FETCH_HEAD`.

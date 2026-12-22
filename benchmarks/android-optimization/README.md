@@ -42,12 +42,12 @@
 
 ```bash
 # 先按 android/README.md 准备 V、ZVEC_ROOT、官方库和本地调试签名。
-# 从 Git 分别提取两个版本的完整 Rust 工作区，使用 Python 3.12+。
+# 从 Git 分别提取两个版本的完整 Rust 工作区。prepare.py 只适用于改用 Gradle 打包之前的版本，使用 Python 3.12+。
 mkdir -p "$V/benchmarks"
 export O=$(mktemp -d "$V/benchmarks/opt.XXXXXXXX")
 mkdir -p "$O/before" "$O/after"
 git archive --format=tar.gz 957b382230626346f13b9e732fcf60b9f0387faf android crates Cargo.toml Cargo.lock > "$O/before/source.tgz"
-git archive --format=tar.gz HEAD android crates Cargo.toml Cargo.lock > "$O/after/source.tgz"
+git archive --format=tar.gz a89217bd89643b7ae48a4fbf5f67534653d929ff android crates Cargo.toml Cargo.lock > "$O/after/source.tgz"
 A="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
 D=benchmarks/android-optimization
 stamp=$(date +%s)

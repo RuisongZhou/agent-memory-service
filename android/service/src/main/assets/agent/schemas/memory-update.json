@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "memoryId",
+    "expectedRevision",
+    "scope",
+    "category",
+    "text",
+    "topic"
+  ],
+  "properties": {
+    "memoryId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "expectedRevision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "读取时得到的 revision"
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "project",
+        "global"
+      ],
+      "description": "这条记忆现在所在的范围，不能借此移动"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "fact",
+        "instruction"
+      ],
+      "description": "fact 为事实，instruction 为行为规则"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "正文，UTF-8 编码后不超过 4096 字节"
+    },
+    "topic": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "主题。空字符串表示没有主题"
+    }
+  }
+}
