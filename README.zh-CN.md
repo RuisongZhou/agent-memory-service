@@ -12,7 +12,7 @@ AgentMemoryService 为同一签名的 Android 应用提供本地记忆存储。�
 
 ### 构建并安装
 
-主线面向 ARM64 Android，最低 API 30，目标 API 36。仓库中的 APK 构建脚本使用 Apple Silicon 上的外部工具链。请先按 [ARM64 构建指南](android/README.md#build-and-verify) 准备 SDK、NDK r27c、JDK 17、CMake、Ninja 和 Node.js 22.12+，将 `V` 指向不含空格的工具链目录。用 rustup 安装 Rust，并将 `adb` 加入 `PATH`。
+主线面向 ARM64 Android，最低 API 34（Android 14），目标 API 36。仓库中的 APK 构建脚本使用 Apple Silicon 上的外部工具链。请先按 [ARM64 构建指南](android/README.md#build-and-verify) 准备 SDK、NDK r27c、JDK 17、CMake、Ninja 和 Node.js 22.12+，将 `V` 指向不含空格的工具链目录，将 `ANDROID_HOME` 指向 Android SDK。再把 [agent-runtime-service](https://github.com/RuisongZhou/agent-runtime-service) 克隆到本仓库旁边，构建会用到其中的 Service SDK。用 rustup 安装 Rust，并将 `adb` 加入 `PATH`。
 
 从仓库根目录构建，在只连接一台测试设备的环境中执行以下命令。
 
@@ -39,11 +39,11 @@ adb shell am start -n dev.moss.memory.manager/dev.moss.memory.MemoryActivity
 
 ## 接入 Android 应用
 
-将 [AIDL 文件](android/java/dev/moss/memory/) 加入客户端，保留 `dev.moss.memory` 包名。使用与服务相同的证书签名，参照[管理端清单](android/manager/AndroidManifest.xml)声明 `dev.moss.memory.BIND` 权限和包可见性。用 `BIND_AUTO_CREATE` 显式绑定 `dev.moss.memory/.AgentMemoryService`。
+将 [AIDL 文件](android/service/src/main/aidl/dev/moss/memory/) 加入客户端，保留 `dev.moss.memory` 包名。使用与服务相同的证书签名，参照[管理端清单](android/manager/src/main/AndroidManifest.xml)声明 `dev.moss.memory.BIND` 权限和包可见性。用 `BIND_AUTO_CREATE` 显式绑定 `dev.moss.memory/.AgentMemoryService`。
 
 ### 写入并查回一条事实
 
-在 `onServiceConnected` 中通过 `IAgentMemoryService.Stub.asInterface(binder)` 取得 `api`。以下 Java 片段在工作线程中执行，省略导入和异常处理。完整调用见 [BinderTest.java](android/test/BinderTest.java)。
+在 `onServiceConnected` 中通过 `IAgentMemoryService.Stub.asInterface(binder)` 取得 `api`。以下 Java 片段在工作线程中执行，省略导入和异常处理。完整调用见 [BinderTest.java](android/test/src/main/java/dev/moss/memory/BinderTest.java)。
 
 ```java
 AuthCtx auth = new AuthCtx();
@@ -82,19 +82,28 @@ if (result.has("error")) throw new IllegalStateException(result.getString("error
 
 默认 `scope=auto` 查询当前项目和全局记录。无项目时只查全局。可显式选择 `global`、`project` 或 `all`，只有 `project` 接受 `target`。搜索的 `limit` 为 1–20。完整参数与项目清理操作见 [Binder 契约](android/README.md#binder-contract)。
 
+## 通过 AgentRuntimeService 调用
+
+虚拟机中的 Agent 等调用方可以经 [AgentRuntimeService](https://github.com/RuisongZhou/agent-runtime-service) 使用记忆，`serviceId` 为 `memory`。开放的能力包括加载规则、搜索事实、读取、新增和修改记忆，以及记录问答，范围限于当前项目和全局。跨项目搜索、删除和清空项目仍只能通过签名 Binder 接口使用。
+
+Runtime 需要信任本服务的签名证书。`projectId` 由调用方提供，Runtime 不核实，因此不能用来隔离互不信任的调用方。能力参数、签名设置和示例见 [Android 指南](android/README.md#calls-through-agentruntimeservice)。
+
 ## 架构与数据一致性
 
 ```mermaid
 flowchart TD
     A["Android 客户端"] -->|"Binder / AIDL"| S["AgentMemoryService"]
     M["记忆管理 · WebView"] -->|"Binder / AIDL"| S
+    G["Agent"] --> T["AgentRuntimeService"]
+    T -->|"IAgentService"| N["RuntimeMemoryService"]
     S -->|"JNI"| R["Rust 核心"]
+    N -->|"JNI"| R
     R --> D[("SQLite WAL")]
     R --> K["Jieba BM25"]
     R --> V["Zvec Flat/L2"]
 ```
 
-[Android 服务](android/java/dev/moss/memory/AgentMemoryService.java)把同步 Binder 调用交给工作线程，经 JNI 进入 [Rust 核心](android/src/)。SQLite WAL 保存在应用私有目录中，持久化记录、问答、原始向量和待更新的索引 ID。
+[Android 服务](android/service/src/main/java/dev/moss/memory/AgentMemoryService.java)把同步 Binder 调用交给工作线程，经 JNI 进入 [Rust 核心](android/src/)。SQLite WAL 保存在应用私有目录中，持久化记录、问答、原始向量和待更新的索引 ID。
 
 - **写入后立即查询**。记忆变更和索引更新队列在同一事务内提交。原生索引按批刷新，查询前先同步所用索引。进程重启后可重放尚未确认的更新。
 - **编辑冲突**。收到 `CONFLICT` 时保留草稿，核对原作用域并重新读取最新版本，再决定是否提交。

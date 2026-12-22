@@ -1,7 +1,0 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.moss.memory">
-    <permission android:name="dev.moss.memory.BIND" android:protectionLevel="signature"/>
-    <application android:allowBackup="false" android:extractNativeLibs="true">
-        <service android:name=".AgentMemoryService" android:exported="true"
-            android:permission="dev.moss.memory.BIND"/>
-    </application>
-</manifest>

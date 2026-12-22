@@ -4,7 +4,7 @@ Use a short-lived branch and a pull request. Keep commits focused. Describe the 
 
 ## Layout
 
-- [android/](android/README.md) contains the AIDL service, Rust core, native adapter, manager activity and instrumentation client.
+- [android/](android/README.md) contains the Rust core and native adapter in `src/`, and one Gradle module each for the services, the manager activity and the instrumentation client. Run the JVM tests of the AgentRuntimeService adapter with `./gradlew :service:testDebugUnitTest` in this directory.
 - [crates/memory-rules/](crates/memory-rules/) supplies pure rules used by storage and retrieval.
 - [web/](web/) builds the manager assets. The page requires the Android WebView bridge.
 - [benchmarks/android-optimization/](benchmarks/android-optimization/README.md) contains the isolated performance comparison.

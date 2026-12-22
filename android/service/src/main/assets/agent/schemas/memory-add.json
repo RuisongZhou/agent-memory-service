@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "scope",
+    "category",
+    "text"
+  ],
+  "properties": {
+    "scope": {
+      "type": "string",
+      "enum": [
+        "project",
+        "global"
+      ],
+      "description": "project 为当前项目，global 对所有项目生效"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "fact",
+        "instruction"
+      ],
+      "description": "fact 为事实，instruction 为行为规则"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "description": "正文，UTF-8 编码后不超过 4096 字节"
+    },
+    "topic": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "主题，可用字母、数字和 _-.: 。同一主题下项目记录优先于全局记录"
+    }
+  }
+}

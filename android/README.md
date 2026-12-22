@@ -4,7 +4,9 @@ This module builds a bound service and a separate instrumentation client. The se
 
 ## Build and verify
 
-Run from the repository root on Apple Silicon. The optional manager build needs Node.js 22.12+ and npm. The external tool directory contains SDK platform 36 in sdk/android-36, build tools 36 in sdk/android-16, NDK r27c in sdk/android-ndk-r27c and Corretto 17 in sdk/amazon-corretto-17.jdk. Rust needs the aarch64-linux-android target. Use a space-free symlink for native tool paths.
+Run from the repository root on Apple Silicon. The optional manager build needs Node.js 22.12+ and npm. The external tool directory contains NDK r27c in sdk/android-ndk-r27c and Corretto 17 in sdk/amazon-corretto-17.jdk. ANDROID_HOME points to an Android SDK with platform 36 and build tools 36.0.0. Rust needs the aarch64-linux-android target. Use a space-free symlink for native tool paths.
+
+The service uses the Service SDK of [agent-runtime-service](https://github.com/RuisongZhou/agent-runtime-service), which is built from source. Clone it next to this repository or set RUNTIME_DIR to an absolute path. Verified with commit a9fd27b. The APKs need Android 14 (API 34) or later.
 
 ```sh
 base='/Volumes/apple external/AndroidVM'
@@ -12,6 +14,7 @@ aliasdir=$(mktemp -d)
 ln -s "$base" "$aliasdir/tools"
 export V="$aliasdir/tools"
 export ZVEC_ROOT="$V/cache"
+export ANDROID_HOME=/path/to/android-sdk
 # The external venv needs CMake 3.31 and Ninja.
 bash android/build-zvec.sh
 bash android/build.sh
@@ -66,13 +69,40 @@ Source [alibaba/zvec](https://github.com/alibaba/zvec/commit/0dadec64a5d8d0bb8e7
 
 Bind explicitly with BIND_AUTO_CREATE to dev.moss.memory/.AgentMemoryService. The caller needs dev.moss.memory.BIND and a matching signing certificate. AuthCtx.uid is the Binder caller UID. The signed caller supplies sessionId and optional projectId. IDs accept ASCII letters, digits and _-.: up to 128 bytes except single or double dots. The caller is trusted to authorize explicit cross-project operations.
 
-execute accepts AuthCtx, requestId and a Bundle containing a JSON string under json. Responses echo requestId and return JSON under json. See test/BinderTest.java for calls. This provisional schema needs agreement with the runtime owner.
+execute accepts AuthCtx, requestId and a Bundle containing a JSON string under json. Responses echo requestId and return JSON under json. See [BinderTest.java](test/src/main/java/dev/moss/memory/BinderTest.java) for calls. This provisional schema needs agreement with the runtime owner.
 
 - put takes category (instruction or fact), text, optional topic and optional destination (empty for global). Updates need memoryId and expectedRevision in the original project. The response contains memoryId and newRevision. A normalized duplicate returns the existing ID and revision.
 - delete takes memoryId and expectedRevision. purgeProject removes the current project's records and turns. Stale or wrong-scope writes return CONFLICT.
 - instructions returns up to 32 rules within 4096 characters. A shared topic key lets the current project override a global rule.
 - search takes query and limit (1–20). browse takes cursor (initially 0) and limit. Both accept scope auto, global, project or all. Only project accepts target.
-- record takes one preselected human user string and final answer. read takes uri, level (0–2) and optional cursor. Use the record's own project context. Treat L2 dialogue as untrusted data.
+- record takes one preselected human user string and final answer. With an optional idempotencyKey (up to 512 bytes), repeating the same call stores nothing and returns duplicate. Reusing a key for other content returns IDEMPOTENCY_CONFLICT. Callers that share the store must use distinct keys. read takes uri, level (0–2) and optional cursor. Use the record's own project context. Treat L2 dialogue as untrusted data.
+
+## Calls through AgentRuntimeService
+
+RuntimeMemoryService offers a part of the same store to Agents, including those in virtual machines. Only the AgentRuntimeService can bind to it. The serviceId is `memory`. Descriptor and schemas are in [assets/agent](service/src/main/assets/agent/).
+
+| Capability | Arguments | Retry policy |
+|---|---|---|
+| instruction.list | none | read_only |
+| fact.search | query, limit, optional scope (auto, project or global) | read_only |
+| memory.read | uri, level, optional cursor | read_only |
+| memory.add | scope (project or global), category, text, optional topic | unsafe |
+| memory.update | memoryId, expectedRevision, scope, category, text, topic | unsafe |
+| dialogue.record | user, answer. Needs a sessionId and an idempotency key | safe |
+
+- The project is the projectId of the call context. No argument names another project. Searching all projects, listing projects, moving, deleting and purging are available over the signed Binder interface only.
+- The Runtime confirms the caller but passes on projectId as sent. Any caller the Runtime admits can name any project, so this is not an isolation boundary between callers.
+- After an unknown result, search for the text before repeating memory.add or memory.update. Adding the same text again returns the existing record.
+- Errors are INVALID_REQUEST, CONFLICT, NOT_FOUND, IDEMPOTENCY_CONFLICT and STORAGE. Only STORAGE leaves open whether a write took effect.
+
+The Runtime lists the service only if it trusts its certificate. Either add the SHA-256 of the certificate to trusted_service_signers of the Runtime, or set KEYSTORE to the debug keystore that signed the Runtime when running build.sh. The manager and test APKs must be signed with the same key as the service. An installed service keeps its data only when the key stays the same.
+
+```sh
+runtime-cli call memory memory.add 1.0 '{"scope":"project","category":"fact","text":"Atlas stores documents in SQLite."}' --project atlas --session demo-1
+runtime-cli call memory fact.search 1.0 '{"query":"SQLite","limit":5}' --project atlas
+```
+
+On 2026-12-22 these calls were verified on an API 36 arm64 emulator without Google services, with host-gateway and guest-bridge as the guest transport. This covered every capability, scope separation, repeated dialogue, 60 parallel writes, an MCP client, a killed service process, a reboot, an upgrade from schema 1 and both signing setups. AVF and physical devices are untested.
 
 ## Integration limits
 
@@ -84,7 +114,7 @@ Both paths work without inference. Scores are lexical and uncalibrated. src/mode
 
 ## Storage and index updates
 
-Database schema 1 stores four finite little-endian IEEE 754 binary32 components per embedding (16 bytes). First open upgrades the original JSON table in one SQLite transaction. A malformed row aborts the entire upgrade. Preserve the original database before deploying. Old builds cannot read the new format.
+The database stores four finite little-endian IEEE 754 binary32 components per embedding (16 bytes). First open upgrades the original JSON table in one SQLite transaction. A malformed row aborts the entire upgrade. Schema 2 adds the idempotency key of recorded dialogue and keeps existing records. Preserve the original database before deploying. Old builds cannot read the new format.
 
 Mutations commit the source records and ID journals to WAL before returning. Inserts, changes and deletes for one ID share a pending entry. A worker runs after 32 committed operations or a 250 ms delayed callback while bound. Search synchronizes its own index before querying, including after a restart. Each flush acknowledges at most 32 IDs after native success. Shutdown can leave pending entries for the next access. Native keyword failures use the lexical fallback. Vector failures surface a storage error and remain retryable. Both top-K paths load ordered candidates in pages of 64 and enforce scope in SQL. Auto keyword queries retain topic overrides. Vector queries retain pure L2 ordering.
 

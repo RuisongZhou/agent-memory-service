@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.moss.memory.manager">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="dev.moss.memory.BIND"/>
     <queries><package android:name="dev.moss.memory"/></queries>
     <application android:allowBackup="false" android:label="记忆管理"

@@ -1,0 +1,59 @@
+package dev.moss.memory
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+private const val GLOBAL_ROOT = "mem://global/"
+
+/**
+ * Translates a capability call into a request of the Rust core. [input] already matches the schema,
+ * which has no field for another project. The project comes from the call context only.
+ */
+internal fun coreRequest(
+    capabilityId: String,
+    input: JsonObject,
+    callerId: String,
+    sessionId: String?,
+    projectId: String?,
+    idempotencyKey: String?,
+): JsonObject {
+    fun text(name: String) = input[name]?.jsonPrimitive?.content
+    fun scoped(): String {
+        if (text("scope") == "global") return ""
+        return requireNotNull(projectId) { "the project scope needs a projectId" }
+    }
+    var project = projectId.orEmpty()
+    var fields = input - "scope"
+    val op = when (capabilityId) {
+        "fact.search" -> {
+            if (text("scope") == "project") scoped()
+            fields = input
+            "search"
+        }
+        "instruction.list" -> "instructions"
+        "memory.read" -> {
+            if (text("uri")!!.startsWith(GLOBAL_ROOT)) project = ""
+            "read"
+        }
+        "memory.add", "memory.update" -> {
+            project = scoped()
+            "put"
+        }
+        "dialogue.record" -> {
+            requireNotNull(sessionId) { "a dialogue needs a sessionId" }
+            "record"
+        }
+        else -> error("$capabilityId is declared but not implemented")
+    }
+    return buildJsonObject {
+        fields.forEach { (name, value) -> put(name, value) }
+        put("op", op)
+        put("projectId", project)
+        // Provenance of a record. Apps on the device may call without an Agent session.
+        put("sessionId", sessionId ?: callerId)
+        // The caller is part of the key, so callers cannot run into each other's keys.
+        if (op == "record") put("idempotencyKey", "$callerId/$idempotencyKey")
+    }
+}

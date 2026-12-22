@@ -1,0 +1,48 @@
+package dev.moss.memory;
+
+import android.app.Service;
+import android.content.Intent;
+import android.os.*;
+import org.json.*;
+
+public final class AgentMemoryService extends Service {
+    private static Bundle result(String id, String data) {
+        Bundle out = new Bundle();
+        out.putString("requestId", id);
+        out.putString("json", data);
+        return out;
+    }
+
+    private final IAgentMemoryService.Stub binder = new IAgentMemoryService.Stub() {
+        @Override public Bundle execute(AuthCtx auth, String id, Bundle payload) {
+            enforceCallingPermission("dev.moss.memory.BIND", "signature required");
+            if (auth == null || auth.uid != Binder.getCallingUid())
+                throw new SecurityException("uid");
+            if (id == null || id.isEmpty() || id.length() > 128 || payload == null ||
+                auth.sessionId == null || auth.sessionId.length() > 128 ||
+                (auth.projectId != null && auth.projectId.length() > 128))
+                throw new IllegalArgumentException("envelope");
+            String input = payload.getString("json");
+            if (input == null || input.length() > 32768)
+                throw new IllegalArgumentException("payload");
+            try {
+                JSONObject req = new JSONObject(input);
+                req.put("sessionId", auth.sessionId);
+                req.put("projectId", auth.projectId == null ? "" : auth.projectId);
+                String op = req.optString("op");
+                boolean write = "put".equals(op) || "delete".equals(op) || "purgeProject".equals(op);
+                return result(id, MemoryEngine.run(AgentMemoryService.this, req.toString(), write));
+            } catch (JSONException e) {
+                return result(id, "{\"error\":\"INVALID\"}");
+            }
+        }
+    };
+
+    @Override public IBinder onBind(Intent intent) { return binder; }
+    @Override public void onTrimMemory(int level) { MemoryEngine.trim(); }
+    @Override public void onLowMemory() { MemoryEngine.trim(); }
+    @Override public void onDestroy() {
+        MemoryEngine.trim();
+        super.onDestroy();
+    }
+}
