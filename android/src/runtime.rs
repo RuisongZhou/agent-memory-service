@@ -26,7 +26,7 @@ pub extern "system" fn Java_dev_moss_memory_AgentMemoryService_runNative(
     let value = execute().unwrap_or_else(|e| {
         let msg = e.to_string();
         let code = match msg.as_str() {
-            "INVALID" | "CONFLICT" | "NOT_FOUND" => msg.as_str(),
+            "INVALID" | "CONFLICT" | "NOT_FOUND" | "IDEMPOTENCY_CONFLICT" => msg.as_str(),
             _ => "STORAGE",
         };
         json!({"error":code,"conflict":code=="CONFLICT"})

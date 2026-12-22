@@ -1,5 +1,5 @@
 use super::*;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 pub fn encode(v: [f32; 4]) -> [u8; 16] {
     let mut bytes = [0; 16];
@@ -19,11 +19,25 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE;",
     )?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version == 1 {
+    if version == 2 {
         return Ok(());
     }
-    ensure!(version == 0, "unsupported schema");
+    ensure!(matches!(version, 0 | 1), "unsupported schema");
     let tx = db.transaction()?;
+    if version == 0 {
+        create(&tx)?;
+    }
+    tx.execute_batch(
+        "ALTER TABLE turns ADD COLUMN request TEXT;
+        CREATE UNIQUE INDEX turn_request ON turns(request);
+        PRAGMA user_version=2;",
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Creates schema 1 or upgrades the unversioned database that stored vectors as JSON.
+fn create(tx: &Transaction) -> Result<()> {
     let old: Option<String> = tx
         .query_row(
             "SELECT type FROM pragma_table_info('embeddings') WHERE name='data'",
@@ -86,9 +100,7 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
     CREATE TRIGGER queue_change AFTER UPDATE ON memory
       WHEN (old.category='fact' OR new.category='fact') AND
            (old.p<>new.p OR old.body<>new.body OR old.category<>new.category) BEGIN
-      INSERT OR IGNORE INTO pending_fts VALUES(new.id); DELETE FROM derived WHERE p IN(old.p,new.p); END;
-    PRAGMA user_version=1;")?;
-    tx.commit()?;
+      INSERT OR IGNORE INTO pending_fts VALUES(new.id); DELETE FROM derived WHERE p IN(old.p,new.p); END;")?;
     Ok(())
 }
 
@@ -132,6 +144,27 @@ mod tests {
         assert!(db
             .execute("INSERT INTO embeddings VALUES(4,'0123456789012345')", [])
             .is_err());
+        Ok(())
+    }
+    #[test]
+    fn version_1_keeps_its_turns() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        let tx = db.transaction()?;
+        create(&tx)?;
+        tx.execute_batch(
+            "INSERT INTO turns(p,session,user,answer) VALUES('a','s','q','1'),('a','s','q','2');
+            PRAGMA user_version=1;",
+        )?;
+        tx.commit()?;
+        for _ in 0..2 {
+            initialize(&mut db)?;
+        }
+        let kept = "SELECT count(*) FROM turns WHERE p='a' AND request IS NULL";
+        assert_eq!(db.query_row(kept, [], |r| r.get::<_, u32>(0))?, 2);
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
+            2
+        );
         Ok(())
     }
     #[test]

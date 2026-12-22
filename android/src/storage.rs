@@ -151,11 +151,30 @@ impl Store {
         self.committed();
         Ok(json!({"ack":true}))
     }
-    pub fn record(&mut self, p: &str, s: &str, user: &str, answer: &str) -> Result<Value> {
+    /// A repeated `key` stores nothing. Callers keep keys of different clients apart.
+    pub fn record(
+        &mut self,
+        p: &str,
+        s: &str,
+        user: &str,
+        answer: &str,
+        key: Option<&str>,
+    ) -> Result<Value> {
         let tx = self.db.transaction()?;
+        let same: Option<bool> = tx
+            .query_row(
+                "SELECT p=?2 AND session=?3 AND user=?4 AND answer=?5 FROM turns WHERE request=?1",
+                params![key, p, s, user, answer],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(same) = same {
+            ensure!(same, "IDEMPOTENCY_CONFLICT");
+            return Ok(json!({"ack":true,"duplicate":true}));
+        }
         tx.execute(
-            "INSERT INTO turns(p,session,user,answer) VALUES(?,?,?,?)",
-            [p, s, user, answer],
+            "INSERT INTO turns(p,session,user,answer,request) VALUES(?,?,?,?,?)",
+            params![p, s, user, answer, key],
         )?;
         tx.execute(
             "INSERT OR REPLACE INTO sessions VALUES(?,?,unixepoch(),'pending','pending')",

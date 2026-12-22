@@ -75,6 +75,7 @@ enum Action {
     Record {
         user: String,
         answer: String,
+        idempotency_key: Option<String>,
     },
     Read {
         uri: String,
@@ -217,9 +218,18 @@ impl Store {
                 let (s, g) = filter(scope, p, target)?;
                 self.browse(&s, g, cursor, limit, &query)
             }
-            Action::Record { user, answer } => {
-                ensure!(valid(&user, 8192) && valid(&answer, 8192), "INVALID");
-                self.record(p, &r.session_id, &user, &answer)
+            Action::Record {
+                user,
+                answer,
+                idempotency_key: key,
+            } => {
+                ensure!(
+                    valid(&user, 8192)
+                        && valid(&answer, 8192)
+                        && key.as_ref().is_none_or(|k| valid(k, 512)),
+                    "INVALID"
+                );
+                self.record(p, &r.session_id, &user, &answer, key.as_deref())
             }
             Action::Read { uri, level, cursor } => {
                 ensure!(level <= 2 && cursor >= 0, "INVALID");
@@ -357,6 +367,28 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn repeated_record_with_a_key_is_stored_once() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        let req = json!({"op":"record","user":"q","answer":"a","idempotencyKey":"guest:1/k"});
+        assert_eq!(call(&mut db, "a", req.clone())?, json!({"ack":true}));
+        assert_eq!(call(&mut db, "a", req.clone())?["duplicate"], true);
+        let mut changed = req.clone();
+        changed["answer"] = json!("b");
+        for (p, other) in [("a", changed), ("b", req)] {
+            let error = call(&mut db, p, other).unwrap_err();
+            assert_eq!(error.to_string(), "IDEMPOTENCY_CONFLICT");
+        }
+        // Without a key every call is a turn of its own.
+        for _ in 0..2 {
+            call(&mut db, "a", json!({"op":"record","user":"q","answer":"a"}))?;
+        }
+        let turns = |s: &Store| {
+            s.db.query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))
+        };
+        assert_eq!(turns(&db)?, 3);
+        Ok(())
+    }
     #[test]
     fn management_search_is_literal_paged_and_scope_bound() -> Result<()> {
         let mut db = Store::open(":memory:")?;
