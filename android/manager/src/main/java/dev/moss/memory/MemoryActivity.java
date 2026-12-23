@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.*;
 import android.os.*;
 import android.webkit.*;
+import android.widget.Toast;
 import java.io.*;
 import java.util.UUID;
 import org.json.JSONObject;
@@ -17,6 +18,13 @@ public final class MemoryActivity extends Activity implements ServiceConnection 
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        createPage();
+        Intent service = new Intent().setClassName("dev.moss.memory","dev.moss.memory.AgentMemoryService");
+        bound = bindService(service, this, BIND_AUTO_CREATE);
+        if (!bound) page.loadUrl(ORIGIN + "manager.html");
+    }
+
+    private void createPage() {
         page = new WebView(this);
         page.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets edges = insets.getInsets(android.view.WindowInsets.Type.systemBars()
@@ -31,6 +39,14 @@ public final class MemoryActivity extends Activity implements ServiceConnection 
         settings.setJavaScriptEnabled(true);
         settings.setBlockNetworkLoads(true);
         page.setWebViewClient(new WebViewClient() {
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                createPage();
+                view.destroy();
+                page.loadUrl(ORIGIN + "manager.html");
+                Toast.makeText(MemoryActivity.this, "页面已重新加载，未保存的草稿已丢失。", Toast.LENGTH_LONG).show();
+                return true;
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return true;
             }
@@ -50,9 +66,6 @@ public final class MemoryActivity extends Activity implements ServiceConnection 
             }
         });
         page.addJavascriptInterface(new Bridge(), "Memory");
-        Intent service = new Intent().setClassName("dev.moss.memory","dev.moss.memory.AgentMemoryService");
-        bound = bindService(service, this, BIND_AUTO_CREATE);
-        if (!bound) page.loadUrl(ORIGIN + "manager.html");
     }
 
     @Override public void onServiceConnected(ComponentName name, IBinder binder) {
