@@ -377,6 +377,7 @@ bridge, hook, outbox, project).
 | What changed between versions, and upgrade notes | [Changelog](CHANGELOG.md) |
 | Evaluation methods and historical results | [Evaluation](eval/README.md) |
 | Operations and check scripts | [Scripts](scripts/README.md) |
+| Archived Android app that packaged this service, no longer maintained | [Agent 记忆](standalone-app/README.md) |
 
 ## Project status and contributing
 

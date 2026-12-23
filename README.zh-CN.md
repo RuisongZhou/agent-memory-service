@@ -343,6 +343,7 @@ curl -fsS http://127.0.0.1:8765/health        # 记忆策略、模型和 LLM 用
 | 版本之间的变化与升级说明 | [更新日志](CHANGELOG.md) |
 | 评测方法与历史结果 | [评测](eval/README.md) |
 | 运维与检查脚本 | [脚本清单](scripts/README.md) |
+| 打包本服务的 Android App 存档，已停止维护 | [Agent 记忆](standalone-app/README.md) |
 
 ## 项目状态与贡献
 

@@ -27,6 +27,7 @@ against its SHA-256.
 | `eval/` | SDK baselines, datasets, evaluation protocol, experiments and past reports |
 | `results/` | Ignored service logs and check results |
 | `eval/results/` | Ignored evaluation evidence, run records and stores |
+| `standalone-app/` | Archived source of the Android app **Agent 记忆**, which packaged this service. Not maintained and not covered by `make` or CI; see its [known issues](standalone-app/KNOWN_ISSUES.md) |
 
 The documentation describes the current Mem0 service. Earlier designs stay in the Git history, and the reports under
 `eval/` keep the version they were recorded with. Read [compatibility](docs/api.md#compatibility) before reusing an
