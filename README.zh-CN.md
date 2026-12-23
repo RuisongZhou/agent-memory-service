@@ -1,12 +1,21 @@
 # AgentMemoryService
 
-[English](README.md) · [Android 构建指南](android/README.md) · [贡献指南](CONTRIBUTING.md) · [版本变更](CHANGELOG.md)
+[English](README.md) · [Android 构建指南](android/README.md) · [独立 App](standalone-app/README.md) · [贡献指南](CONTRIBUTING.md) · [版本变更](CHANGELOG.md)
 
 AgentMemoryService 为同一签名的 Android 应用提供本地记忆存储。应用通过 Binder 写入事实和行为规则，在新会话中加载规则、搜索事实，或按出处查看保存的问答。用户可以在「记忆管理」里查看、编辑和删除记录。
 
 例如，用户可以把“默认用中文回答”设为全局规则，再给英文文档项目设置同一主题的“用英文回答”。进入该项目时，项目规则优先。切换到其他项目后，全局规则仍然有效。
 
 服务和管理端均不申请网络权限。服务不调用模型。原生 Zvec 构建支持检索调用方提供的向量，文本搜索与向量搜索各自独立。
+
+## 两个独立的应用
+
+本仓库有两个记忆应用。除本节外，本页说的都是第一个。
+
+- **AgentMemoryService**（`dev.moss.memory`，[android/](android/README.md)）：给同一签名的 Android 应用，以及经 AgentRuntimeService 调用的智能体使用。可离线工作。
+- **Agent 记忆**（`com.kylin100.agentmemory`，[standalone-app/](standalone-app/README.md)）：给设备上通过 HTTP 或 MCP 接入的智能体使用，例如 DSH GO。它打包了旧的 Linux 服务和 SurrealDB。它会联网：记忆正文和查询会发给你配置的模型接口。它的本机端口不需要登录，设备上任何应用都能使用。它不注册到 AgentRuntimeService。
+
+两者可以同时安装，记忆不互通，也不同步。
 
 ## 快速开始
 
@@ -129,6 +138,6 @@ make test-web ui
 
 升级前请备份数据库。首次打开旧库时，服务会将 JSON 向量迁移为小端 FP32 数据，降级需恢复原始备份。详见[版本变更](CHANGELOG.md)。
 
-Linux 实现与使用说明保留在 [legacy/linux](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) 分支，其数据目录与 Android 版本不兼容。
+Linux 实现与使用说明保留在 [legacy/linux](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) 分支，其数据目录与 AgentMemoryService 不兼容。[独立 App](standalone-app/README.md) 打包的是该分支上的一个固定提交。
 
 [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY.md)

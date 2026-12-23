@@ -7,6 +7,7 @@ Use a short-lived branch and a pull request. Keep commits focused. Describe the 
 - [android/](android/README.md) contains the Rust core and native adapter in `src/`, and one Gradle module each for the services, the manager activity and the instrumentation client. Run the JVM tests of the AgentRuntimeService adapter with `./gradlew :service:testDebugUnitTest` in this directory.
 - [crates/memory-rules/](crates/memory-rules/) supplies pure rules used by storage and retrieval.
 - [web/](web/) builds the manager assets. The page requires the Android WebView bridge.
+- [standalone-app/](standalone-app/README.md) is a separate app, **Agent 记忆**, that packages the daemon of legacy/linux. It shares no code or data with the modules above, has its own build scripts, and neither `make` nor CI builds it.
 - [benchmarks/android-optimization/](benchmarks/android-optimization/README.md) contains the isolated performance comparison.
 
 ## Checks

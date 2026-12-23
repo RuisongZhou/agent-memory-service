@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/reload" android:title="刷新" android:showAsAction="always" />
+    <item android:id="@+id/status" android:title="服务状态" android:showAsAction="ifRoom" />
+    <item android:id="@+id/start" android:title="启动服务" />
+    <item android:id="@+id/restart" android:title="重启服务" />
+    <item android:id="@+id/stop" android:title="停止服务" />
+    <item android:id="@+id/model_key" android:title="配置模型 Key" />
+    <item android:id="@+id/autostart" android:title="开机自动启动" android:checkable="true" />
+    <item android:id="@+id/export" android:title="导出备份" />
+    <item android:id="@+id/restore" android:title="从备份恢复" />
+    <item android:id="@+id/undo" android:title="撤销上次恢复" />
+    <item android:id="@+id/browser" android:title="在浏览器中打开" />
+</menu>

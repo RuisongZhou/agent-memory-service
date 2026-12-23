@@ -34,11 +34,13 @@
 /results/
 *.jks
 *.keystore
+*.p12
 *.apk
 *.aab
 /android/.gradle/
 /android/**/build/
 /android/local.properties
+/standalone-app/out/
 .kotlin/
 *.sqlite*
 *.db

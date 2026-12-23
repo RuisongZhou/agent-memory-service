@@ -1,12 +1,21 @@
 # AgentMemoryService
 
-[简体中文](README.zh-CN.md) · [Android guide](android/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Android guide](android/README.md) · [Standalone app](standalone-app/README.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 AgentMemoryService stores memories on-device for Android apps signed with the same certificate. Clients use Binder to save facts and instructions, load rules at the start of a session, search facts and trace a record back to saved dialogue. Users can inspect, edit and delete records in **记忆管理**, the offline manager.
 
 For example, a user might prefer replies in Chinese by default and English for a documentation project. Save both instructions with the same topic. The project instruction takes precedence in that workspace, while the global preference still applies elsewhere.
 
 Neither APK requests network access. The service runs without model inference. Native Zvec builds can search vectors supplied by the caller. Keyword and vector search are separate operations.
+
+## Two separate apps
+
+This repository holds two memory apps. Everything on this page except this section describes the first one.
+
+- **AgentMemoryService** (`dev.moss.memory`, [android/](android/README.md)) is for Android apps signed with the same certificate and for agents that go through AgentRuntimeService. It works offline.
+- **Agent 记忆** (`com.kylin100.agentmemory`, [standalone-app/](standalone-app/README.md)) is for agents on the device that speak HTTP or MCP, such as DSH GO. It packages the older Linux daemon with SurrealDB. It uses the network: memory text and queries go to the model endpoints you configure. Its loopback port has no sign-in, so any app on the device can use it. It is not registered in AgentRuntimeService.
+
+They can be installed side by side. Memories are not shared or synchronized between them.
 
 ## Quick start
 
@@ -129,6 +138,6 @@ Read [Contributing](CONTRIBUTING.md) before opening a pull request. Use a short-
 
 Back up the database before upgrading. The first open migrates legacy JSON vectors to little-endian FP32. Downgrading requires the original backup. See the [changelog](CHANGELOG.md).
 
-The [legacy/linux branch](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) preserves the Linux implementation and instructions. Its data directory is incompatible with Android.
+The [legacy/linux branch](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) preserves the Linux implementation and instructions. Its data directory is incompatible with AgentMemoryService. The [standalone app](standalone-app/README.md) packages a fixed commit of it.
 
 [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY.md)
