@@ -4,6 +4,9 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   base: './',
-  build: { rolldownOptions: { input: 'manager.html' } },
+  build: {
+    target: 'chrome101',
+    rolldownOptions: { input: 'manager.html' },
+  },
   plugins: [react(), tailwindcss()],
 })

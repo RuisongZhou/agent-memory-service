@@ -33,8 +33,10 @@ For a keyword-only build, skip the Zvec build and run `unset ZVEC_ROOT` before `
 
 Launch **记忆管理** and select global or enter a project ID. A new installation starts empty. Once a client writes a record, you can filter facts and instructions by substring, tap a row to edit it or confirm deletion.
 
+On WebView 101 the manager disables animations and transitions to prevent a renderer crash. If the renderer exits, the manager reloads the global list and warns that unsaved edits were lost. Saved records remain available.
+
 - `service.apk` provides the bound service and has no launcher icon.
-- `manager.apk` loads the bundled [WebUI](web/) in a WebView and calls the service through an Android bridge.
+- `manager.apk` loads the bundled [WebUI](web/) in a WebView and calls the service through an Android bridge. The UI build targets Chromium 101 for devices with an older system WebView.
 - `test.apk` is for [instrumentation](android/README.md#build-and-verify) only. Tests write and delete records. Use an empty database on a dedicated test device.
 
 ## Integrate an Android client
