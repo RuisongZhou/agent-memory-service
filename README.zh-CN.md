@@ -34,7 +34,7 @@ adb shell am start -n dev.moss.memory.manager/dev.moss.memory.MemoryActivity
 启动「记忆管理」，选择全局或输入项目 ID。首次安装后列表为空，接入应用写入记录后即可查看。搜索框按正文子串筛选事实和规则。点开记录可编辑，删除前需要确认。
 
 - `service.apk` 提供后台绑定服务，没有桌面图标。
-- `manager.apk` 在 WebView 中加载随包分发的 [WebUI](web/)，通过 Android 桥接调用服务。
+- `manager.apk` 在 WebView 中加载随包分发的 [WebUI](web/)，通过 Android 桥接调用服务。界面以 Chromium 101 为构建目标，兼容系统 WebView 版本较旧的设备。
 - `test.apk` 仅供[设备测试](android/README.md#build-and-verify)使用。测试会写入和清理记录，请使用空数据库和独立测试设备。
 
 ## 接入 Android 应用

@@ -64,7 +64,7 @@ export function SearchInput({ value, onValueChange, className, ...props }: Omit<
 }) {
   return (
     <div className={cx('relative', className)}>
-      <Icon name="search" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-zinc-400" />
+      <Icon name="search" className="pointer-events-none absolute top-1/2 left-2.5 size-4 transform-[translateY(-50%)] text-zinc-400" />
       <Input
         type="search"
         value={value}
@@ -84,7 +84,7 @@ export function SearchInput({ value, onValueChange, className, ...props }: Omit<
           type="button"
           aria-label="清除"
           onClick={() => onValueChange('')}
-          className={cx('absolute top-1/2 right-1.5 grid size-5 -translate-y-1/2 place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700', FOCUS)}
+          className={cx('absolute top-1/2 right-1.5 grid size-5 transform-[translateY(-50%)] place-items-center rounded text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700', FOCUS)}
         >
           <Icon name="x" className="size-3.5" />
         </button>
