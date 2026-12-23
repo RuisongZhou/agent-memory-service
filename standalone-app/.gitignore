@@ -1,0 +1,6 @@
+# Build results and signing keys
+/out/
+*.apk
+*.p12
+*.jks
+*.keystore
