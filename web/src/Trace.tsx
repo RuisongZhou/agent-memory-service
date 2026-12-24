@@ -3,13 +3,8 @@ import { request, scopeName, type Actor, type Page, type Row, type Stamp } from 
 import { Modal } from './components/Modal'
 import { Button, Empty, Input } from './components/ui'
 import { TypeBadge } from './components/memory'
+import { Identity } from './components/source'
 
-export const labels = {
-  manager: '本机管理界面',
-  agent: '智能体',
-  runtime: 'Runtime 调用方',
-  binder: '本机应用',
-}
 export const unknown = '升级前写入，未记录'
 export function time(at: number, full = false) {
   const date = new Date(at)
@@ -18,22 +13,14 @@ export function time(at: number, full = false) {
   const clock = [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(':')
   return day + ' ' + (full ? clock : clock.slice(0, 5))
 }
-function Identity({ actor }: { actor: Actor }) {
-  return (
-    <small className="identity">
-      {labels[actor.kind]} · {actor.caller}
-      {actor.session && <> · 会话 {actor.session}</>}
-    </small>
-  )
-}
-function Attribution({ title, stamp }: { title: string; stamp?: Stamp }) {
+function Attribution({ title, stamp, restored }: { title: string; stamp?: Stamp; restored: boolean }) {
   return (
     <div>
       <b className="mr-2">{title}</b>
       {stamp ? (
         <>
           {time(stamp.at, true)}
-          <Identity actor={stamp.actor} />
+          <Identity actor={stamp.actor} restored={restored} />
         </>
       ) : (
         unknown
@@ -48,7 +35,18 @@ type Version = Pick<Row, 'text' | 'topic' | 'revision' | 'category'> & {
   modified?: Stamp
   restored?: number
 }
+export function VersionCard({ item, restored }: { item: Version; restored: boolean }) {
+  return (
+    <section className="previous">
+      <b>v{item.revision}</b> · {scopeName(item.project)} · <TypeBadge type={item.category} /> {item.topic}
+      <p className="body">{item.text}</p>
+      <Attribution title="写入" stamp={item.modified} restored={restored || item.restored != null} />
+      {item.restored != null && <small>从备份恢复 · {time(item.restored, true)}</small>}
+    </section>
+  )
+}
 export function Detail({ row }: { row: Row }) {
+  const restored = row.trace?.restored != null
   const [history, setHistory] = useState<Page<Version>>()
   const [error, setError] = useState('')
   function load(cursor = 0) {
@@ -68,12 +66,12 @@ export function Detail({ row }: { row: Row }) {
         <p className="body">{row.text}</p>
       </div>
       <div className="attribution">
-        <Attribution title="创建" stamp={row.trace?.created} />
-        <Attribution title="最后修改" stamp={row.trace?.modified} />
+        <Attribution title="创建" stamp={row.trace?.created} restored={restored} />
+        <Attribution title="最后修改" stamp={row.trace?.modified} restored={restored} />
         {row.trace?.restored != null && (
           <div>
             从备份恢复 · {time(row.trace.restored, true)}
-            <small className="identity">恢复时的版本和来源来自备份，后续修改由本机记录。</small>
+            <small className="identity">本机无法核实备份中的来源信息。恢复后的修改由本机记录。</small>
           </div>
         )}
         <div>
@@ -86,13 +84,7 @@ export function Detail({ row }: { row: Row }) {
       {error && <p role="alert">{error}</p>}
       {history?.items.length === 0 && <p className="hint">没有保留的旧版本</p>}
       {history?.items.map((item) => (
-        <section key={item.seq} className="previous">
-          <b>v{item.revision}</b> · {scopeName(item.project)} · <TypeBadge type={item.category} />{' '}
-          {item.topic}
-          <p className="body">{item.text}</p>
-          <Attribution title="写入" stamp={item.modified} />
-          {item.restored != null && <small>从备份恢复 · {time(item.restored, true)}</small>}
-        </section>
+        <VersionCard key={item.seq} item={item} restored={restored} />
       ))}
       {history?.nextCursor && (
         <Button variant="secondary" onClick={() => load(history.nextCursor!)}>

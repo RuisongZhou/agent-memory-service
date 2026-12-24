@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Android 0.4.0 (4) records the app label or paired agent name and available package at the time of each call. Filter by last writer using caller IDs. The manager shows the source of each name and preserves earlier names in history. The six runtime capabilities keep their existing inputs and outputs.
+- Build against the Service SDK from agent-runtime-service commit 28f46c6 or later. Runtime 0.6.0 supplies app information. Older hosts send none. Back up the database with its WAL, then update the service and manager in place with their existing signer. Schema 4 advances the version of a schema 3 database without rewriting any rows. Version 0.3.0 refuses schema 4. Keep the original database for downgrade.
+- Plaintext exports use MOSS-MEMORY/3 to include app information in current and historical sources. Imports still accept versions 1 and 2. Older readers reject the new header. Imported names and identifiers are claims from the backup file.
+
+## Android 0.3.0
+
 - Android 0.3.0 (3) adds creation and edit times, caller and session provenance, recent ordering, source filters and twelve previous versions per memory. The manager also shows local return counts, last returns and a clearable 30-day log capped at 2,000 calls. The runtime capability contract is unchanged.
 - Before installing both APKs in place with the original key, preserve a consistent database backup including its WAL. Schema 3 upgrades in one transaction without backdating old records. Version 0.2.0 refuses the new schema. Downgrading requires the old database.
 - Backup format 2 includes times, original sources and retained versions, excluding recall logs and counts. Format 2 keeps revision numbers when assigning fresh IDs. Imports still accept format 1 with the previous allocation rules. The plaintext snapshot limit is 32 MiB and 100,000 records including history.

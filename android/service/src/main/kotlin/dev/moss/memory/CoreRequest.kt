@@ -7,12 +7,20 @@ import kotlinx.serialization.json.put
 
 private const val GLOBAL_ROOT = "mem://global/"
 
-internal fun runtimeContext(caller: String, session: String?, project: String?) = buildJsonObject {
+internal fun runtimeContext(
+    caller: String, session: String?, project: String?,
+    name: String? = null, packageName: String? = null, selfReported: Boolean = false,
+) = buildJsonObject {
     put("project", project.orEmpty())
     put("actor", buildJsonObject {
         put("kind", if (caller.startsWith("agent:")) "agent" else "runtime")
         put("caller", caller)
         if (session != null) put("session", session)
+        if (name != null || packageName != null) put("app", buildJsonObject {
+            if (name != null) put("name", name)
+            if (packageName != null) put("packageName", packageName)
+            put("selfReported", selfReported)
+        })
     })
 }
 

@@ -18,6 +18,10 @@ enum Management {
         query: String,
         cursor: i64,
     },
+    Sources {
+        project: Option<String>,
+        cursor: usize,
+    },
     History {
         memory: i64,
         cursor: i64,
@@ -61,6 +65,10 @@ impl Store {
             Management::Preview => Ok(backup::Snapshot::read(file()?)?.preview()),
             Management::Restore { digest } => backup::Snapshot::read(file()?)?.merge(self, &digest),
             Management::Overview { cursor } => self.distribution(cursor),
+            Management::Sources { project, cursor } => {
+                ensure!(project.as_deref().is_none_or(valid_project), "INVALID");
+                self.sources(project, cursor)
+            }
             Management::History { memory, cursor } => {
                 ensure!(memory > 0 && cursor >= 0, "INVALID");
                 self.history(memory, cursor)
@@ -88,7 +96,9 @@ impl Store {
                         && source.as_deref().is_none_or(|s| matches!(
                             s,
                             "manager" | "agent" | "runtime" | "binder" | "restored" | "unknown"
-                        ))
+                        ) || s
+                            .strip_prefix("caller:")
+                            .is_some_and(|id| valid(id, 512)))
                         && category
                             .as_deref()
                             .is_none_or(|c| matches!(c, "instruction" | "fact"))
@@ -153,6 +163,25 @@ impl Store {
         Ok(result)
     }
 
+    fn sources(&self, project: Option<String>, cursor: usize) -> Result<Value> {
+        let mut stmt = self.db.prepare(
+            "WITH writers AS (
+                SELECT json_extract(trace,'$.modified.actor') actor,
+                    json_extract(trace,'$.modified.actor.caller') caller,
+                    row_number() OVER (PARTITION BY json_extract(trace,'$.modified.actor.caller')
+                        ORDER BY json_extract(trace,'$.modified.at') DESC,id DESC) position
+                FROM memory WHERE (?1 IS NULL OR p=?1)
+                    AND json_extract(trace,'$.modified.actor.kind') IN ('agent','runtime')
+            ) SELECT actor FROM writers WHERE position=1 ORDER BY caller LIMIT 101 OFFSET ?2",
+        )?;
+        let mut items = Vec::new();
+        let mut rows = stmt.query(params![project, cursor])?;
+        while let Some(row) = rows.next()? {
+            items.push(serde_json::from_str(row.get_ref(0)?.as_str()?)?);
+        }
+        Ok(page(items, 100, |_| json!(cursor + 100)))
+    }
+
     fn list(
         &self,
         project: Option<String>,
@@ -177,6 +206,8 @@ impl Store {
              FROM memory m WHERE (?1 IS NULL OR p=?1) AND (?2 IS NULL OR category=?2)
              AND instr(lower(body),lower(?3))>0
              AND (?4 IS NULL OR (?4='restored' AND json_extract(trace,'$.restored') IS NOT NULL)
+              OR (json_extract(trace,'$.modified.actor.kind') IN ('agent','runtime')
+                  AND ?4='caller:' || json_extract(trace,'$.modified.actor.caller'))
               OR ?4=coalesce(json_extract(trace,'$.modified.actor.kind'),'unknown')) AND {position} ORDER BY {order} LIMIT 11"
         ))?;
         let mut items = Vec::new();

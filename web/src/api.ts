@@ -2,7 +2,13 @@ declare const Memory: {
   execute(project: string, body: string): string
   backup(operation: string, digest: string): void
 }
-export type Actor = { kind: 'manager' | 'agent' | 'runtime' | 'binder'; caller: string; session?: string }
+export type AppSource = {
+  kind: 'agent' | 'runtime'
+  caller: string
+  session?: string
+  app?: { name?: string; packageName?: string; selfReported: boolean }
+}
+export type Actor = AppSource | { kind: 'manager' | 'binder'; caller: string; session?: string; app?: never }
 export type Stamp = { at: number; actor: Actor }
 export type Metadata = { created?: Stamp; modified?: Stamp; restored?: number }
 export type Row = {
@@ -51,6 +57,9 @@ export function request<T>(body: object, project = ''): T {
 export type Summary = Page<Distribution> & { totals: Omit<Distribution, 'project'> & { projects: number } }
 export function overview(cursor: number) {
   return request<Summary>({ op: 'overview', cursor })
+}
+export function sources(project: string, cursor: number) {
+  return request<Page<AppSource>>({ op: 'sources', project: project === '*' ? null : project, cursor })
 }
 export function save(original: Row, draft: Row) {
   return request<{ duplicate?: boolean }>(

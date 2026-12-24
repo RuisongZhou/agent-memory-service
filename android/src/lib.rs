@@ -136,6 +136,7 @@ impl Store {
                 actor: trace::Actor {
                     kind: trace::Kind::Binder,
                     caller: "uid:1".into(),
+                    app: None,
                     session: Some("test".into()),
                 },
                 project: String::new(),

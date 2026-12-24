@@ -36,15 +36,17 @@ export function Backup({
       <section className="panel box">
         <h2>导出记忆与对话</h2>
         <p>包含所有项目与全局的记忆、写入时间和来源、历史版本、关联向量及对话。不包含召回记录和次数。</p>
+        <p>导出格式为 v3。只支持 v1 或 v2 的旧版服务无法恢复此文件。</p>
         <p className="hint">文件上限 32 MiB。记忆、历史版本和对话合计最多 10 万条，超限将停止导出。</p>
-        <p className="warning">文件未经加密，包含对话原文。请妥善保管，避免存入共享位置。</p>
+        <p className="warning">文件未经加密，包含对话原文和已记录的应用名、包名及来源标识。请妥善保管。</p>
         <Button disabled={busy} onClick={() => start('export')}>
           导出备份
         </Button>
       </section>
       <section className="panel box">
         <h2>从备份合并</h2>
-        <p>兼容 0.2.0 的备份。已有记忆保留本机版本，只有新增记忆会带入历史。旧备份没有原始写入时间和来源。</p>
+        <p>可恢复 v1、v2 和 v3 备份。v1 没有原始写入时间和来源，v2 没有应用名。</p>
+        <p>已有记忆保留本机版本，只有新增记忆会带入历史。本机无法核实备份中的应用名、包名和来源标识。</p>
         <Button variant="secondary" disabled={busy} onClick={() => start('preview')}>
           选择备份文件
         </Button>
@@ -75,7 +77,7 @@ export function Backup({
           </p>
         )}
         <p className="hint">
-          只添加缺少的记录，不覆盖、不删除本机内容。校验只能发现损坏，请确认文件来源可信。
+          只添加缺少的记录，不覆盖、不删除本机内容。校验只能发现损坏，无法核实记录中的应用身份。请确认文件来源可信。
         </p>
         <div className="actions">
           <Button variant="secondary" onClick={() => setPreview(undefined)}>

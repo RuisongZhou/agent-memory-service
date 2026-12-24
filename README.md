@@ -33,9 +33,11 @@ For a keyword-only build, skip the Zvec build and run `unset ZVEC_ROOT` before `
 
 Launch **记忆管理** to see totals and per-project counts. In **记忆列表**, filter across projects, search by substring, edit or move a record, or confirm deletion. **检索调试** shows the engine, ranking and scores from the service. **上下文预览** shows effective instructions. **对话记录** groups saved questions and answers by project and session.
 
-Version 0.3.0 shows creation and edit times, verified caller identifiers, a last-writer filter and up to 12 prior versions. Older records have unknown provenance until a new edit is made. **召回记录** shows the calls that returned each memory, including the query and session. Counts cover only retained calls (up to 2,000 over 30 days). They do not establish use by an agent. Clear the local log from this page.
+Version 0.4.0 shows the name recorded at each write or retrieval, including up to 12 earlier versions. Select a last writer by caller ID to distinguish apps with the same name. A paired agent supplies its own name. An app label can also be chosen freely. Check the package and caller ID in the details. Older records keep their original identifiers without guessed names. Build with the Service SDK from agent-runtime-service commit 28f46c6 or later. An older Runtime still works without names.
 
-Use **备份与恢复** to choose a document through Android. The unencrypted file includes original dialogue, authorship and history. Recall events and counts stay on the device. Version 1 backups are still readable. Keep it private. Preview the counts and confirm a merge to add missing records. Existing records stay in place. See [backup limits and conflict handling](android/README.md#backup-and-merge) before moving between devices.
+**召回记录** shows the calls that returned each memory, including the query and session. Counts cover only retained calls (up to 2,000 over 30 days). They do not establish use by an agent. Clear the local log from this page.
+
+Use **备份与恢复** to choose a document through Android. The unencrypted file includes original dialogue, authorship and history. Recall events and counts stay on the device. New exports use format 3 and include available app names and packages. Imports accept formats 1, 2 and 3. Keep it private. Preview the counts and confirm a merge to add missing records. Existing records stay in place. See [backup limits and conflict handling](android/README.md#backup-and-merge) before moving between devices.
 
 On WebView 101 the manager disables animations and transitions to prevent a renderer crash. If the renderer exits, the manager reloads the overview and warns that unsaved edits were lost. Saved records remain available.
 
@@ -131,7 +133,7 @@ Read [Contributing](CONTRIBUTING.md) before opening a pull request. Use a short-
 
 ## Upgrades and license
 
-Back up the database and WAL before upgrading. First open upgrades to schema 3 in a transaction. Version 0.2.0 cannot open schema 3. Downgrading requires the original backup. See the [changelog](CHANGELOG.md).
+Back up the database and WAL before upgrading. First open upgrades to schema 4 in a transaction. Version 0.3.0 cannot open schema 4 or read format 3 backups. Downgrading requires the original backup. See the [changelog](CHANGELOG.md).
 
 The [legacy/linux branch](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) preserves the Linux implementation and instructions. Its data directory is incompatible with Android.
 
