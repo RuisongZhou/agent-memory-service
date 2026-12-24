@@ -233,6 +233,7 @@ article,
   display: block;
   margin-top: 3px;
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .previous {
   border-left: 3px solid #c7d2fe;

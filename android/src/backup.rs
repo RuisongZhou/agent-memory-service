@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use storage::MAX_COUNTER;
 
-const HEADER: &str = "MOSS-MEMORY/2";
+const HEADER: &str = "MOSS-MEMORY/3";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ROWS: usize = 100_000;
 
@@ -157,9 +157,10 @@ impl Snapshot {
             .rsplit_once('\n')
             .ok_or(anyhow::anyhow!("BACKUP_CORRUPT"))?;
         let mut lines = rows.split('\n');
-        let legacy = match lines.next() {
-            Some("MOSS-MEMORY/1") => true,
-            Some(HEADER) => false,
+        let (legacy, supports_apps) = match lines.next() {
+            Some("MOSS-MEMORY/1") => (true, false),
+            Some("MOSS-MEMORY/2") => (false, false),
+            Some(HEADER) => (false, true),
             _ => anyhow::bail!("BACKUP_VERSION"),
         };
         ensure!(digest == hex_hash(&data[..=rows.len()]), "BACKUP_CORRUPT");
@@ -192,13 +193,16 @@ impl Snapshot {
                         "BACKUP_LIMIT"
                     );
                     ensure!(
-                        trace.valid() && history.iter().all(trace::Version::valid),
+                        trace.valid() && (supports_apps || !trace.has_app()),
                         "BACKUP_FORMAT"
                     );
                     let mut previous = 0;
                     for version in &history {
                         ensure!(
-                            previous < version.revision && version.revision < memory.revision,
+                            version.valid()
+                                && (supports_apps || !version.has_app())
+                                && previous < version.revision
+                                && version.revision < memory.revision,
                             "BACKUP_FORMAT"
                         );
                         previous = version.revision;
@@ -339,10 +343,16 @@ impl Snapshot {
                 (next_id, if self.legacy { 1 } else { m.revision })
             };
             meta.restored = Some(restored);
+            for stamp in meta.created.iter_mut().chain(&mut meta.modified) {
+                stamp.mark_imported();
+            }
             tx.prepare_cached(
                 "INSERT INTO memory(id,p,category,body,topic,session,rev,hash,trace) VALUES(?,?,?,?,?,?,?,?,?)",
             )?.execute(params![id,m.project,m.category,m.text,m.topic,m.session,revision,hash,serde_json::to_string(&meta)?])?;
-            for version in history {
+            for mut version in history {
+                if let Some(stamp) = &mut version.modified {
+                    stamp.mark_imported();
+                }
                 tx.prepare_cached("INSERT INTO history(memory,p,snapshot) VALUES(?,?,?)")?
                     .execute(params![
                         id,
@@ -661,7 +671,7 @@ mod tests {
     }
 
     #[test]
-    fn version_one_has_no_invented_writer_and_version_two_excludes_recalls() -> Result<()> {
+    fn version_one_has_no_invented_writer_and_export_excludes_recalls() -> Result<()> {
         let line = r#"{"memory":{"id":8,"project":"a","category":"fact","text":"old","topic":"","session":"s","revision":9,"vector":null}}"#;
         let raw = format!("MOSS-MEMORY/1\n8\n{line}\n");
         let legacy = format!("{raw}{}", hex_hash(&raw));
@@ -698,6 +708,123 @@ mod tests {
         assert!(history["items"][0]["modified"].is_null());
         Ok(())
     }
+    fn read_entry(header: &str, entry: &Value) -> Result<Snapshot> {
+        let data = format!("{header}\n1\n{entry}\n");
+        let file = format!("{data}{}", hex_hash(&data));
+        Snapshot::read(file.as_bytes())
+    }
+
+    fn restore_and_export(snapshot: Snapshot) -> Result<Value> {
+        let mut db = Store::open(":memory:")?;
+        let digest = snapshot.digest.clone();
+        assert_eq!(snapshot.merge(&mut db, &digest)?["added"], 1);
+        let mut bytes = Vec::new();
+        assert_eq!(export(&db.db, &mut bytes)?["exported"], 2);
+        let mut lines = std::str::from_utf8(&bytes)?.lines();
+        assert_eq!(lines.next(), Some("MOSS-MEMORY/3"));
+        assert_eq!(lines.next(), Some("1"));
+        Ok(serde_json::from_str(lines.next().unwrap())?)
+    }
+
+    #[test]
+    fn version_two_restores_sources_but_only_three_accepts_app_snapshots() -> Result<()> {
+        let agent = json!({"kind":"agent","caller":"agent:test","session":"s"});
+        let runtime = json!({"kind":"runtime","caller":"android:123","session":"s"});
+        let entry = json!({"entry":{
+            "memory":{"id":1,"project":"","category":"fact","text":"current","topic":"","session":"s","revision":3},
+            "trace":{"created":{"at":1,"actor":agent},"modified":{"at":3,"actor":runtime}},
+            "history":[{"project":"","category":"fact","text":"old","topic":"","session":"s","revision":2,
+                        "modified":{"at":2,"actor":agent}}]
+        }});
+        let restored = restore_and_export(read_entry("MOSS-MEMORY/2", &entry)?)?;
+        let mut current = entry.clone();
+        let sources = [
+            (
+                "/entry/trace/created/actor",
+                json!({"name":"First","selfReported":true}),
+            ),
+            (
+                "/entry/trace/modified/actor",
+                json!({"packageName":"org.example.editor","selfReported":false}),
+            ),
+            (
+                "/entry/history/0/modified/actor",
+                json!({"name":"Renamed","packageName":"org.example.writer","selfReported":true}),
+            ),
+        ];
+        for (path, app) in &sources {
+            assert_eq!(restored.pointer(path), entry.pointer(path));
+            let mut invalid = entry.clone();
+            invalid.pointer_mut(path).unwrap()["app"] = app.clone();
+            let error = read_entry("MOSS-MEMORY/2", &invalid).err().unwrap();
+            assert_eq!(error.to_string(), "BACKUP_FORMAT", "{path}");
+            invalid.pointer_mut(path).unwrap()["app"] = json!({"name":"","selfReported":false});
+            let error = read_entry("MOSS-MEMORY/3", &invalid).err().unwrap();
+            assert_eq!(error.to_string(), "BACKUP_FORMAT", "{path}");
+            current.pointer_mut(path).unwrap()["app"] = app.clone();
+        }
+        let mut invalid = current.clone();
+        invalid["entry"]["trace"]["modified"]["actor"]["caller"] = json!("guest:test");
+        assert!(read_entry(HEADER, &invalid).is_err());
+        for app in [
+            json!({"name":"Label","selfReported":false}),
+            json!({"name":"\u{3164}","selfReported":true}),
+        ] {
+            invalid = current.clone();
+            invalid["entry"]["trace"]["created"]["actor"]["app"] = app;
+            assert!(read_entry(HEADER, &invalid).is_err());
+        }
+        let restored = restore_and_export(read_entry("MOSS-MEMORY/3", &current)?)?;
+        for (path, _) in sources {
+            current.pointer_mut(path).unwrap()["app"]["imported"] = json!(true);
+            assert_eq!(restored.pointer(path), current.pointer(path));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_writes_take_precedence_over_imported_names_even_after_restore() -> Result<()> {
+        let mut store = Store::open(":memory:")?;
+        let local = || {
+            serde_json::from_value(
+                json!({"project":"","actor":{"kind":"agent","caller":"agent:test",
+            "app":{"name":"Local","selfReported":true}}}),
+            )
+            .unwrap()
+        };
+        let stamp = json!({"at":8_000_000_000_000_000_i64,"actor":{"kind":"agent","caller":"agent:test",
+            "app":{"name":"External","selfReported":true,"imported":false}}});
+        let entry = json!({"entry":{"memory":{"id":1,"project":"","category":"fact","text":"from file","topic":"","session":"s","revision":1},
+            "trace":{"created":stamp,"modified":stamp},"history":[]}});
+        let snapshot = read_entry(HEADER, &entry)?;
+        let digest = snapshot.digest.clone();
+        snapshot.merge(&mut store, &digest)?;
+        let sources = r#"{"op":"sources","cursor":0}"#;
+        assert_eq!(
+            store.manage(sources, None)?["items"][0]["app"]["imported"],
+            true
+        );
+        store.execute(
+            r#"{"op":"put","sessionId":"s","category":"fact","text":"local record"}"#,
+            local(),
+        )?;
+        assert_eq!(
+            store.manage(sources, None)?["items"][0]["app"]["name"],
+            "Local"
+        );
+        store.execute(r#"{"op":"put","sessionId":"s","category":"fact","text":"edited","memoryId":1,"expectedRevision":1}"#,local())?;
+        let list = store.manage(r#"{"op":"list","query":"edited","cursor":0}"#, None)?;
+        let trace = &list["items"][0]["trace"];
+        assert_eq!(trace["created"]["actor"]["app"]["imported"], true);
+        assert!(trace["modified"]["actor"]["app"].get("imported").is_none());
+        let history = store.manage(r#"{"op":"history","memory":1,"cursor":0}"#, None)?;
+        assert_eq!(
+            history["items"][0]["modified"]["actor"]["app"]["imported"],
+            true
+        );
+        Ok(())
+    }
+
     #[test]
     fn history_projects_are_counted_and_imported_versions_must_be_ordered() -> Result<()> {
         let mut db = Store::open(":memory:")?;

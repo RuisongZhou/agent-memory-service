@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { request, save, scopeName, type Page, type Row } from './api'
+import { request, save, scopeName, sources, type AppSource, type Page, type Row } from './api'
 import { Button, Empty, Input, SearchInput, Select, Textarea } from './components/ui'
 import { Icon } from './components/icons'
 import { TypeBadge } from './components/memory'
 import { Modal } from './components/Modal'
-import { Detail, labels, time, unknown } from './Trace'
+import { SourceOptions, SourceSummary } from './components/source'
+import { Detail, time, unknown } from './Trace'
 
 function Editor({
   row,
@@ -160,6 +161,42 @@ function Editor({
   )
 }
 
+function SourceFilter({
+  project,
+  value,
+  change,
+}: {
+  project: string
+  value: string
+  change: (value: string) => void
+}) {
+  const [page, setPage] = useState<Page<AppSource>>()
+  const [error, setError] = useState('')
+  function load(cursor = 0) {
+    try {
+      const data = sources(project, cursor)
+      setPage((old) => (cursor && old ? { ...data, items: old.items.concat(data.items) } : data))
+      setError('')
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  useEffect(() => load(), [project])
+  return (
+    <>
+      <Select aria-label="最后写入来源" value={value} onChange={(e) => change(e.target.value)}>
+        <SourceOptions items={page?.items ?? []} value={value} />
+      </Select>
+      {page?.nextCursor && (
+        <Button variant="secondary" onClick={() => load(page.nextCursor!)}>
+          加载更多来源
+        </Button>
+      )}
+      {error && <span role="alert">读取来源失败。{error}</span>}
+    </>
+  )
+}
+
 export function Memories({
   project,
   projects,
@@ -214,7 +251,14 @@ export function Memories({
           value={query}
           onValueChange={setQuery}
         />
-        <Select aria-label="项目范围" value={project} onChange={(e) => choose(e.target.value)}>
+        <Select
+          aria-label="项目范围"
+          value={project}
+          onChange={(e) => {
+            if (source.startsWith('caller:')) setSource('')
+            choose(e.target.value)
+          }}
+        >
           <option value="*">全部项目与全局</option>
           <option value="">仅全局</option>
           {projects.map((p) => (
@@ -226,16 +270,7 @@ export function Memories({
           <option value="fact">事实</option>
           <option value="instruction">常驻规则</option>
         </Select>
-        <Select aria-label="最后写入来源" value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="">全部来源</option>
-          {Object.entries(labels).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-          <option value="restored">从备份恢复</option>
-          <option value="unknown">升级前写入</option>
-        </Select>
+        <SourceFilter key={version + '-' + project} project={project} value={source} change={setSource} />
         <Select
           aria-label="排序"
           value={recent ? 'recent' : 'id'}
@@ -259,6 +294,11 @@ export function Memories({
           <Icon name="plus" />
           新增
         </Button>
+        {source.startsWith('caller:') && (
+          <small className="w-full">
+            按来源标识 <bdi>{source.slice('caller:'.length)}</bdi> 筛选。同一来源改名前的记忆也会显示。备份中的来源信息未经本机核实。
+          </small>
+        )}
       </section>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
@@ -288,7 +328,7 @@ export function Memories({
                 <small>{scopeName(item.projectId)}</small>
               </div>
               <div>
-                {item.trace?.modified ? labels[item.trace.modified.actor.kind] : '未记录'}
+                {item.trace?.modified ? <SourceSummary actor={item.trace.modified.actor} /> : '未记录'}
                 {item.trace?.restored != null && <small>从备份恢复</small>}
               </div>
               <div>

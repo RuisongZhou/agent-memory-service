@@ -38,6 +38,17 @@ class RuntimeCallTest {
     }
 
     @Test
+    fun callerMetadataOnlyEntersThePrivateContext() {
+        val app = runtimeContext("agent:a", null, "project", "My Agent", "example.notes", true)
+        assertEquals(json("""{"name":"My Agent","packageName":"example.notes","selfReported":true}"""),
+            app["actor"]!!.jsonObject["app"])
+        val unnamed = runtimeContext("android:u0:example.notes", null, null, packageName = "example.notes")
+        assertEquals(json("""{"packageName":"example.notes","selfReported":false}"""),
+            unnamed["actor"]!!.jsonObject["app"])
+        assertNotNull(problem("memory.add", """{"category":"fact","text":"x","scope":"global","callerName":"Fake"}"""))
+    }
+
+    @Test
     fun theDescriptorOffersOnlyTheAgreedCapabilities() {
         assertEquals(emptyList<Any>(), declaration.isolated.toList())
         assertEquals(

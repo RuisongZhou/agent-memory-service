@@ -18,10 +18,10 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE;",
     )?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version == 3 {
+    if version == 4 {
         return Ok(());
     }
-    ensure!(matches!(version, 0..=2), "unsupported schema");
+    ensure!(matches!(version, 0..=3), "unsupported schema");
     let tx = db.transaction()?;
     if version == 0 {
         create(&tx)?;
@@ -32,7 +32,8 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
         CREATE UNIQUE INDEX turn_request ON turns(request);",
         )?;
     }
-    tx.execute_batch("
+    if version < 3 {
+        tx.execute_batch("
         ALTER TABLE memory ADD COLUMN trace TEXT;
         CREATE INDEX recent ON memory(coalesce(json_extract(trace,'$.modified.at'),-1) DESC,id DESC);
         CREATE TABLE history(seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL, p TEXT NOT NULL, snapshot TEXT NOT NULL);
@@ -45,8 +46,9 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
         CREATE TRIGGER remove_trace AFTER DELETE ON memory BEGIN
             DELETE FROM history WHERE memory=old.id;
             DELETE FROM recalls WHERE id IN (SELECT event FROM hits WHERE memory=old.id);
-        END;
-        PRAGMA user_version=3;")?;
+        END;")?;
+    }
+    tx.execute_batch("PRAGMA user_version=4;")?;
     tx.commit()?;
     Ok(())
 }
@@ -189,6 +191,35 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn schema_three_only_advances_the_format_version() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        initialize(&mut db)?;
+        db.execute_batch(
+            r#"PRAGMA user_version=3;
+            INSERT INTO memory VALUES(12,'atlas','fact','body','topic','s',9,'hash','{}');
+            INSERT INTO embeddings VALUES(12,zeroblob(16));
+            INSERT INTO turns VALUES(7,'atlas','s','q','a',42,'key');
+            INSERT INTO history VALUES(1,12,'atlas','{"revision":8}');
+            INSERT INTO recalls VALUES(2,42,'atlas','{"query":"body"}');
+            INSERT INTO hits VALUES(2,12,'atlas');"#,
+        )?;
+        let changes = |db: &Connection| {
+            db.query_row(
+                "SELECT schema_version,total_changes() FROM pragma_schema_version",
+                [],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+            )
+        };
+        let before = changes(&db)?;
+        initialize(&mut db)?;
+        assert_eq!(changes(&db)?, before);
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?,
+            4
+        );
+        Ok(())
+    }
+    #[test]
     fn version_1_keeps_its_turns() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         let tx = db.transaction()?;
@@ -205,7 +236,7 @@ mod tests {
         assert_eq!(db.query_row(kept, [], |r| r.get::<_, u32>(0))?, 2);
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-            3
+            4
         );
         Ok(())
     }

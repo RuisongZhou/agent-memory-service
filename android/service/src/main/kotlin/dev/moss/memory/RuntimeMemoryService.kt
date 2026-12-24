@@ -25,7 +25,10 @@ class RuntimeMemoryService : AgentService() {
             return
         }
         val writes = call.capability.retryPolicy != RetryPolicy.READ_ONLY
-        val source = runtimeContext(call.callerId, call.sessionId, call.projectId)
+        val source = runtimeContext(
+            call.callerId, call.sessionId, call.projectId,
+            call.callerName, call.callerPackageName, call.callerNameSelfReported,
+        )
         val reply = Json.parseToJsonElement(MemoryEngine.run(this, request.toString(), writes, source.toString())).jsonObject
         when (val error = reply["error"]?.jsonPrimitive?.content) {
             null -> call.complete(reply)
