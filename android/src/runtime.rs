@@ -13,6 +13,8 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
     _: JClass,
     path: JString,
     input: JString,
+    manager: jni::sys::jboolean,
+    fd: i32,
 ) -> jstring {
     let mut execute = || -> Result<Value> {
         let mut db = DB.lock().unwrap();
@@ -21,12 +23,29 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
             *db = Some(Store::open(&path)?);
         }
         let raw: String = env.get_string(&input)?.into();
-        db.as_mut().unwrap().handle(&raw)
+        let store = db.as_mut().unwrap();
+        if manager != 0 {
+            use std::os::fd::BorrowedFd;
+            let file = if fd >= 0 {
+                Some(
+                    unsafe { BorrowedFd::borrow_raw(fd) }
+                        .try_clone_to_owned()?
+                        .into(),
+                )
+            } else {
+                None
+            };
+            store.manage(&raw, file)
+        } else {
+            store.handle(&raw)
+        }
     };
     let value = execute().unwrap_or_else(|e| {
         let msg = e.to_string();
         let code = match msg.as_str() {
             "INVALID" | "CONFLICT" | "NOT_FOUND" | "IDEMPOTENCY_CONFLICT" => msg.as_str(),
+            "BACKUP_LIMIT" | "BACKUP_CORRUPT" | "BACKUP_VERSION" | "BACKUP_FORMAT"
+            | "BACKUP_CHANGED" => msg.as_str(),
             _ => "STORAGE",
         };
         json!({"error":code,"conflict":code=="CONFLICT"})

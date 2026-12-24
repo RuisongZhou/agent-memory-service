@@ -3,4 +3,5 @@
     <queries><package android:name="dev.moss.memory"/></queries>
     <application/>
     <instrumentation android:name="dev.moss.memory.BinderTest" android:targetPackage="dev.moss.memory.tests"/>
+    <instrumentation android:name="dev.moss.memory.ManagerTest" android:targetPackage="dev.moss.memory.manager"/>
 </manifest>

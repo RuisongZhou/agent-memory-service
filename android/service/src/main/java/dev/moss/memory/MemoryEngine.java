@@ -7,7 +7,7 @@ import java.util.concurrent.*;
 /** The Rust core and its only thread, shared by both services of this process. */
 final class MemoryEngine {
     static { System.loadLibrary("memory_service"); }
-    private static native String runNative(String path, String input);
+    private static native String runNative(String path, String input, boolean manager, int fd);
     private static native void releaseNative();
     private static native void flushNative();
 
@@ -25,14 +25,19 @@ final class MemoryEngine {
 
     /** Runs one request of the core and waits for its answer. */
     static String run(Context context, String request, boolean changesIndex) {
+        return submit(context, request, changesIndex, false, null);
+    }
+
+    static String submit(Context context, String request, boolean changesIndex, boolean manager, ParcelFileDescriptor file) {
         String path = context.getNoBackupFilesDir() + "/memory.db";
         FutureTask<String> task = new FutureTask<>(() -> {
             WORKER.removeCallbacks(RELEASE);
             try {
-                String result = runNative(path, request);
+                String result = runNative(path, request, manager, file == null ? -1 : file.getFd());
                 if (changesIndex && !WORKER.hasCallbacks(FLUSH)) WORKER.postDelayed(FLUSH, 250);
                 return result;
             } finally {
+                if (file != null) try { file.close(); } catch (java.io.IOException ignored) {}
                 WORKER.postDelayed(RELEASE, 300000);
             }
         });

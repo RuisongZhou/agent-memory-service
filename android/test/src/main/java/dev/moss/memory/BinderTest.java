@@ -86,6 +86,10 @@ public final class BinderTest extends Instrumentation implements ServiceConnecti
 
     private void verify() throws Exception {
         if ("write".equals(phase)) {
+            try {
+                api.manage("{}", null);
+                throw new AssertionError("non-manager UID");
+            } catch (SecurityException expected) {}
             call(null,"{op:'put',category:'fact',text:'合成星球通用'}").getLong("memoryId");
             call("testB","{op:'put',category:'fact',text:'合成星球乙'}").getLong("memoryId");
             long id = call("testA","{op:'put',category:'fact',text:'合成星球甲'}").getLong("memoryId");

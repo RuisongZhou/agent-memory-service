@@ -130,6 +130,28 @@ adbvm="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
 "$adbvm" --check shell am start -n dev.moss.memory.manager/dev.moss.memory.MemoryActivity
 ```
 
-Open **记忆管理** from the launcher. Global and project lists are separate. Choose a known project or enter its ID (the picker suggests up to 200). Search matches literal substrings of facts and instructions, ignoring ASCII case. Tap a record to view or edit it. Deletion requires confirmation. If another client changed the revision, preserve your draft and refresh before editing again.
+Install the service first and then the manager with the same key as the installed pair. Version 0.2.0 keeps schema 2. No database migration is required from 0.1.0. The original signed execute method and all six AgentRuntimeService capabilities retain their contracts.
 
-The manager is a separate, same-signature APK with bundled WebUI assets. It requests only the service binding permission and uses no network listener. The service accepts an optional query on browse and a projects request. Existing callers can omit the query. The manager does not supply embeddings. A body edit invalidates an old vector until a producer replaces it. Run instrumentation only against isolated synthetic databases.
+The manager verifies the service signature before handing over data. The additional manage method requires both the signature permission and the installed manager UID. Its overview, filtered list, sessions, turns and backup operations have no runtime registration. The WebView loads only bundled assets. Neither APK requests network or storage permissions.
+
+- **概览** counts named projects across both tables, including dialogue-only projects. Global records contribute to totals. Project and session selectors are paged in groups of 100.
+- **记忆列表** searches literal substrings with ASCII case folding. Edit against the original project and revision. A move starts a fresh session in the destination to avoid linking unrelated dialogue. Conversations stay in their original scope. Topic edits and moves retain vectors. Changing the body invalidates the vector until a producer supplies a replacement.
+- **检索调试** uses search directly and shows the engine, order and scores. **上下文预览** uses instructions directly, including topic shadowing and the service budget. **对话记录** shows saved turns read-only.
+
+### Backup and merge
+
+**备份与恢复** uses Android CreateDocument and OpenDocument. Keep the file private. It includes the original dialogue, session identifiers, optional idempotency keys, memories with revisions and any supplied vectors. Only accept files from trusted sources. Version 1 uses a MOSS-MEMORY/1 header, the source memory ID high-water mark and UTF-8 JSON lines followed by the BLAKE3 hex digest of all preceding bytes including the final line break. The digest detects corruption. It provides no authentication or encryption. No scripts, database pages, model logs or index files are imported. Desktop backups are unsupported.
+
+The limit is 32 MiB and 100,000 memory and dialogue rows combined. Export fails if the whole snapshot cannot fit. A failed provider write can leave an incomplete document. Select a new file and retry. The picker must grant access to a content URI. Writes require a document. Reads also accept a granted MediaStore item on systems that return one. The manager copies documents on a background thread using a private, unlinked file. Only its descriptor crosses Binder. Preview checks the entire file and counts projects, memories and turns. Confirming reads the file again and checks the digest against the preview before starting a transaction.
+
+- Existing rows always win. A store that has never allocated a memory ID preserves source IDs, revisions and the high-water mark including deleted rows. Otherwise new IDs start above both high-water marks in source order at revision 1. Merges beyond the ID budget fail before insertion. Look up new URIs after import. Source IDs are local to the exporting installation.
+- Within a project, normalized text with the same category and topic is skipped. A category or topic mismatch conflicts. A nonempty topic already present locally in that category with different text conflicts. Source rows sharing a topic keep their original ordering when restored together into a new scope.
+- Turns keep their project, session, time and request key. A request key belongs to a single project and session. Compare each session in order, including the key, question and answer, and the timestamp for unkeyed turns. Identical sequences are skipped, preserving the multiplicity of genuine repeated turns. Reused keys across sessions or divergent conversations in an occupied session conflict as a group, including new memories referencing that session. This avoids mixing unrelated dialogue. Review the combined added, skipped and conflict counts after merging.
+- The engine serializes reads, writes, export and merge on one worker. Agents can continue during document selection and between preview and confirmation. Requests arriving during a merge queue and may time out. The merge compares against current rows and commits once with WAL and synchronous FULL. A process exit leaves either the complete transaction or none of it. If the reply is lost, refresh and safely repeat the merge.
+- SQLite triggers invalidate derived text indexes and journal full-text and vector changes in the transaction. The in-memory text cache is cleared after commit. Native indexes drain their journals on background flush or before a query, including after restart. The fallback text index rebuilds on demand.
+
+On an isolated empty installation with the native build, install the test APK and both app APKs. Run the manager instrumentation separately from the original Binder phases. It uses synthetic records, checks preview and replay, rejects truncation and oversize input, and verifies both search engines after import.
+
+```sh
+adb shell am instrument -w -r dev.moss.memory.tests/dev.moss.memory.ManagerTest
+```

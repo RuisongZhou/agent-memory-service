@@ -1,3 +1,5 @@
+mod backup;
+mod manager;
 pub mod models;
 #[cfg(native_zvec)]
 mod native;

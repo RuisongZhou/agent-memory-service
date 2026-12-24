@@ -9,7 +9,6 @@ pub fn encode(v: [f32; 4]) -> [u8; 16] {
     bytes
 }
 
-#[cfg(any(native_zvec, test))]
 pub fn decode(bytes: [u8; 16]) -> [f32; 4] {
     std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()))
 }

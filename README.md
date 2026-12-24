@@ -31,9 +31,11 @@ For a keyword-only build, skip the Zvec build and run `unset ZVEC_ROOT` before `
 
 ### Open the manager
 
-Launch **记忆管理** and select global or enter a project ID. A new installation starts empty. Once a client writes a record, you can filter facts and instructions by substring, tap a row to edit it or confirm deletion.
+Launch **记忆管理** to see totals and per-project counts. In **记忆列表**, filter across projects, search by substring, edit or move a record, or confirm deletion. **检索调试** shows the engine, ranking and scores from the service. **上下文预览** shows effective instructions. **对话记录** groups saved questions and answers by project and session.
 
-On WebView 101 the manager disables animations and transitions to prevent a renderer crash. If the renderer exits, the manager reloads the global list and warns that unsaved edits were lost. Saved records remain available.
+Use **备份与恢复** to choose a document through Android. The unencrypted file includes the original dialogue. Keep it private. Preview the counts and confirm a merge to add missing records. Existing records stay in place. See [backup limits and conflict handling](android/README.md#backup-and-merge) before moving between devices.
+
+On WebView 101 the manager disables animations and transitions to prevent a renderer crash. If the renderer exits, the manager reloads the overview and warns that unsaved edits were lost. Saved records remain available.
 
 - `service.apk` provides the bound service and has no launcher icon.
 - `manager.apk` loads the bundled [WebUI](web/) in a WebView and calls the service through an Android bridge. The UI build targets Chromium 101 for devices with an older system WebView.

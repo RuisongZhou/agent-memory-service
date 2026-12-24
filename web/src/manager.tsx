@@ -1,136 +1,384 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, Empty, Input, SearchInput, Select, Textarea } from './components/ui'
+import { Button, Empty, Input, Select } from './components/ui'
 import { Icon } from './components/icons'
-import { TypeBadge } from './components/memory'
-import { Modal } from './components/Modal'
+import { overview, request, scopeName, type Summary, type Page, type Row } from './api'
+import { Backup } from './Backup'
+import { Memories } from './Memories'
 import './index.css'
 
-declare const Memory: { execute(project: string, request: string): string }
-type Row = { memoryId: number; category: 'fact' | 'instruction'; text: string; topic: string; revision: number }
-type Page = { items: Row[]; nextCursor: number | null }
-const blank: Row = { memoryId: 0, revision: 0, category: 'fact', text: '', topic: '' }
+const pages = [
+  ['概览', 'layers', '查看各项目与全局的记忆和对话分布。'],
+  ['记忆列表', 'inbox', '按范围和类型筛选，点开记忆可编辑、移动或删除。'],
+  ['检索调试', 'search', '按服务实际返回的顺序查看事实和分数。'],
+  ['上下文预览', 'folder', '查看实际生效的常驻规则。项目规则优先于同主题的全局规则。'],
+  ['对话记录', 'chat', '按项目和会话查看已保存的问答，只读。'],
+  ['备份与恢复', 'backup', '通过系统文件选择器导出或合并本机数据。'],
+] as const
 
-function request(project: string, body: object) {
-  const result = JSON.parse(Memory.execute(project, JSON.stringify(body)))
-  if (result.error === 'CONFLICT') throw new Error('版本冲突或内容重复。请保留草稿，关闭后刷新列表。')
-  if (result.error === 'INVALID') throw new Error('请检查项目 ID 或内容长度。')
-  if (result.error) throw new Error('无法读取或保存记忆，请检查服务后重试。')
-  return result
+function Pager({
+  label,
+  cursor,
+  next,
+  change,
+}: {
+  label: string
+  cursor: number
+  next: number | null
+  change: (cursor: number) => void
+}) {
+  if (!cursor && !next) return null
+  return (
+    <div className="tools panel">
+      <small>
+        {label} · 第 {cursor / 100 + 1} 页
+      </small>
+      <Button size="sm" variant="secondary" disabled={!cursor} onClick={() => change(cursor - 100)}>
+        上一页
+      </Button>
+      <Button size="sm" variant="secondary" disabled={!next} onClick={() => change(next!)}>
+        下一页
+      </Button>
+    </div>
+  )
+}
+function Overview({ data, open }: { data: Summary; open: (project: string) => void }) {
+  const { items: rows, totals } = data
+  const stats = [
+    ['项目（不含全局）', totals.projects],
+    ['事实', totals.facts],
+    ['常驻规则', totals.rules],
+    ['对话记录', totals.turns],
+  ] as const
+  return (
+    <>
+      <div className="stats">
+        {stats.map(([label, value]) => (
+          <div className="panel" key={label}>
+            <small>{label}</small>
+            <b>{value}</b>
+          </div>
+        ))}
+      </div>
+      <section className="panel">
+        <h2 className="bar">项目分布</h2>
+        <div className="distribution headings">
+          <span>范围</span>
+          <span>事实</span>
+          <span>常驻规则</span>
+          <span>对话</span>
+        </div>
+        {rows.map((row) => (
+          <button key={row.project} className="distribution" onClick={() => open(row.project)}>
+            <strong>{scopeName(row.project)}</strong>
+            <span>{row.facts}</span>
+            <span>{row.rules}</span>
+            <span>{row.turns}</span>
+          </button>
+        ))}
+        {!rows.length && <Empty>尚无记忆和对话</Empty>}
+      </section>
+    </>
+  )
+}
+function Project({ value, items, change }: { value: string; items: string[]; change: (p: string) => void }) {
+  return (
+    <Select aria-label="项目" value={value} onChange={(e) => change(e.target.value)}>
+      {items.map((p) => (
+        <option key={p} value={p}>
+          {scopeName(p)}
+        </option>
+      ))}
+    </Select>
+  )
+}
+
+type Search = { items: (Row & { score: number })[]; mode: string }
+function Inspect({ projects, debug, version }: { projects: string[]; debug: boolean; version: number }) {
+  const [project, setProject] = useState(debug ? projects[0] || '' : '')
+  const [query, setQuery] = useState('')
+  const [scope, setScope] = useState(project ? 'auto' : 'all')
+  const [rows, setRows] = useState<(Row & { score?: number })[]>()
+  const [engine, setEngine] = useState('')
+  const [error, setError] = useState('')
+  function run() {
+    try {
+      if (debug) {
+        const data = request<Search>(
+          { op: 'search', query: query.trim(), scope, limit: 20 },
+          scope === 'auto' || scope === 'project' ? project : '',
+        )
+        setRows(data.items)
+        setEngine(data.mode)
+      } else setRows(request<{ instructions: Row[] }>({ op: 'instructions' }, project).instructions)
+      setError('')
+    } catch (e) {
+      setRows(undefined)
+      setError((e as Error).message)
+    }
+  }
+  useEffect(() => {
+    setRows(undefined)
+    setError('')
+    if (!debug) run()
+  }, [scope, query, project, version])
+  return (
+    <>
+      <section className="panel tools">
+        {debug && (
+          <>
+            <Input
+              className="grow"
+              value={query}
+              placeholder="输入检索词"
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing && query.trim()) run()
+              }}
+            />
+            <Select aria-label="检索范围" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <option value="all">全部项目与全局</option>
+              <option value="global">仅全局</option>
+              {!!projects.length && (
+                <>
+                  <option value="auto">项目与全局</option>
+                  <option value="project">仅项目</option>
+                </>
+              )}
+            </Select>
+          </>
+        )}
+        {(!debug || scope === 'project' || scope === 'auto') && (
+          <Project value={project} items={debug ? projects : ['', ...projects]} change={setProject} />
+        )}
+        {debug && (
+          <Button disabled={!query.trim()} onClick={run}>
+            <Icon name="search" />
+            检索
+          </Button>
+        )}
+      </section>
+      {error && <p role="alert">{error}</p>}
+      {rows && (
+        <section className="panel">
+          <h2 className="bar">
+            {debug ? engine + ' · ' : '生效规则 · '}
+            {rows.length} 条
+          </h2>
+          {rows.map((item, index) => (
+            <article key={item.memoryId}>
+              <small className="flex flex-wrap gap-3">
+                <span>#{index + 1}</span><span>{scopeName(item.projectId)}</span>
+                {item.topic && <span>主题 · {item.topic}</span>}
+                {debug && <span>分数 · {item.score}</span>}
+              </small>
+              <p className="body">{item.text}</p>
+            </article>
+          ))}
+          {!rows.length && <Empty>{debug ? '未检索到事实' : '没有生效的常驻规则'}</Empty>}
+        </section>
+      )}
+    </>
+  )
+}
+
+type Turn = { id: number; user: string; answer: string; at: number }
+function Dialogue({ projects }: { projects: string[] }) {
+  const [project, setProject] = useState(projects[0])
+  const [sessions, setSessions] = useState<Page<{ session: string; count: number }>>()
+  const [cursor, setCursor] = useState(0)
+  const [session, setSession] = useState('')
+  const [error, setError] = useState('')
+  const [page, setPage] = useState<Page<Turn>>()
+  useEffect(() => {
+    if (project === undefined) return
+    try {
+      const data = request<Page<{ session: string; count: number }>>({ op: 'sessions', project, cursor })
+      setSessions(data)
+      setSession(data.items[0]?.session || '')
+      setError('')
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [project, cursor])
+  function load(cursor = 0) {
+    try {
+      const data = request<Page<Turn>>({ op: 'turns', project, session, cursor })
+      setPage((old) => (cursor && old ? { ...data, items: old.items.concat(data.items) } : data))
+      setError('')
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  useEffect(() => {
+    if (session) load()
+  }, [session, project])
+  if (!projects.length) return <Empty>当前项目列表中没有对话</Empty>
+  return (
+    <>
+      <section className="panel tools">
+        <Project
+          items={projects}
+          value={project}
+          change={(p) => {
+            setSession('')
+            setSessions(undefined)
+            setCursor(0)
+            setPage(undefined)
+            setProject(p)
+          }}
+        />
+        <Select
+          aria-label="会话"
+          value={session}
+          className="grow"
+          onChange={(e) => {
+            setPage(undefined)
+            setSession(e.target.value)
+          }}
+        >
+          {sessions?.items.map((s) => (
+            <option key={s.session} value={s.session}>
+              {s.session}（{s.count} 条）
+            </option>
+          ))}
+        </Select>
+      </section>
+      {error && <p role="alert">{error}</p>}
+      {sessions && (
+        <Pager
+          label="会话"
+          cursor={cursor}
+          next={sessions.nextCursor}
+          change={(value) => {
+            setPage(undefined)
+            setSession('')
+            setCursor(value)
+          }}
+        />
+      )}
+      {page && (
+        <section className="panel">
+          {page.items.map((turn) => (
+            <article key={turn.id}>
+              <small>{new Date(turn.at * 1000).toLocaleString()}</small>
+              <p className="body">
+                <b>用户 · </b>
+                {turn.user}
+              </p>
+              <p className="body">
+                <b>回答 · </b>
+                {turn.answer}
+              </p>
+            </article>
+          ))}
+          {page.nextCursor && (
+            <div className="bar">
+              <Button variant="secondary" onClick={() => load(page.nextCursor!)}>
+                加载更多
+              </Button>
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  )
 }
 
 function Manager() {
-  const [project, setProject] = useState('')
-  const [projects, setProjects] = useState<string[]>([])
-  const [name, setName] = useState('')
-  const [query, setQuery] = useState('')
-  const [page, setPage] = useState<Page>({ items: [], nextCursor: null })
-  const [refresh, setRefresh] = useState(0)
-  const [draft, setDraft] = useState(blank)
-  const [dialog, setDialog] = useState<'project' | 'edit' | 'delete' | null>(null)
+  const [active, setActive] = useState(0)
+  const [data, setData] = useState<Summary>()
+  const [cursor, setCursor] = useState(0)
+  const [project, setProject] = useState('*')
+  const [version, setVersion] = useState(0)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-
-  function load(cursor = 0) {
+  const refresh = useCallback(() => {
     try {
-      const r: Page = request(project, { op: 'browse', query: query.trim(), cursor, limit: 20 })
-      setPage(old => cursor ? { ...r, items: old.items.concat(r.items) } : r)
-      setError('')
-    } catch (e) { setError((e as Error).message) }
-  }
-  useEffect(() => {
-    setPage({ items: [], nextCursor: null })
-    const timer = setTimeout(() => load(), query ? 180 : 0)
-    return () => clearTimeout(timer)
-  }, [project, query, refresh])
-
-  function choose(p: string) {
-    setProject(p)
-    setQuery('')
-    setError('')
-    setNotice('')
-    setDialog(null)
-  }
-  function submit() {
-    try {
-      if (dialog === 'project') {
-        const p = name.trim()
-        if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(p) || p === '.' || p === '..') throw new Error('请输入有效的项目 ID。')
-        choose(p)
+      const result = overview(cursor)
+      if (cursor && !result.items.length) {
+        setCursor(0)
         return
       }
-      const { memoryId, revision: expectedRevision, category, text, topic } = draft
-      const r = request(project, dialog === 'delete'
-        ? { op: 'delete', memoryId, expectedRevision }
-        : { op: 'put', memoryId, expectedRevision, category, text, topic })
-      setNotice(r.duplicate ? '该记忆已存在' : dialog === 'delete' ? '已删除' : '已保存')
-      setQuery('')
-      setDialog(null)
-      setRefresh(n => n + 1)
-    } catch (e) { setError((e as Error).message) }
-  }
-  function edit(row: Row) {
-    setDraft(row)
-    setError('')
-    setDialog('edit')
-  }
-  const warning = error && <p role="alert" className="my-3 text-sm text-red-700">{error}</p>
-  const scope = project || '全局'
-  return <main className="mx-auto max-w-3xl space-y-4 px-4 py-6">
-    <header className="flex items-center gap-3">
-      <span className="rounded-xl bg-brand-600 p-2.5 text-white"><Icon name="layers" className="size-5" /></span>
-      <h1 className="flex-1 text-xl font-semibold">记忆管理</h1>
-      <Button onClick={() => edit(blank)}><Icon name="plus" />新增</Button>
-    </header>
-    <div className="flex gap-2">
-      <Button variant={project ? 'secondary' : 'primary'} onClick={() => choose('')}>全局</Button>
-      <Button className="min-w-0 !shrink" variant={project ? 'primary' : 'secondary'} onClick={() => {
-        setName(project)
-        setError('')
-        setDialog('project')
-        try { setProjects(request('', { op: 'projects' }).projects) }
-        catch (e) { setError((e as Error).message) }
-      }}><Icon name="folder" /><span className="truncate">{project || '选择项目'}</span></Button>
-      <Button className="ml-auto" variant="ghost" aria-label="刷新" onClick={() => { setNotice(''); setRefresh(n => n + 1) }}><Icon name="refresh" /></Button>
-    </div>
-    <SearchInput value={query} onValueChange={s => { setQuery(s); setNotice('') }} placeholder="搜索当前范围的正文" />
-    {!dialog && warning}
-    {notice && <p role="status" className="text-sm text-brand-700">{notice}</p>}
-    <section className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xs">
-      {page.items.map(row => <button key={row.memoryId} onClick={() => edit(row)}
-        className="block w-full space-y-2 p-4 text-left hover:bg-brand-50">
-        <span className="flex items-center gap-2 text-xs text-zinc-500">
-          <TypeBadge type={row.category} />版本 {row.revision}
-          <Icon name="arrowRight" className="ml-auto size-4" />
-        </span>
-        <span className="line-clamp-3 whitespace-pre-wrap break-all text-[15px] leading-6">{row.text}</span>
-      </button>)}
-      {!page.items.length && !error && <Empty>{query ? '没有匹配的记忆' : '这里还没有记忆，点击「新增」开始记录。'}</Empty>}
-    </section>
-    {page.nextCursor && <Button variant="secondary" onClick={() => load(page.nextCursor!)}>加载更多</Button>}
-    <Modal open={!!dialog} onOpenChange={open => { if (!open) { setDialog(null); setError('') } }}
-      title={dialog === 'project' ? '选择项目' : dialog === 'delete' ? '确认删除这条记忆？' : draft.memoryId ? '记忆详情' : '新增记忆'}
-      description={dialog === 'project' ? '输入项目 ID，或选择已有项目。' : scope + (draft.memoryId ? ' · 版本 ' + draft.revision : '')}>
-      {dialog === 'project' ? <div className="space-y-3">
-        <Input className="w-full" placeholder="项目 ID" value={name} onChange={e => setName(e.target.value)} />
-        {projects.map(p => <Button key={p} variant="secondary" className="mr-2 max-w-full" onClick={() => choose(p)}><span className="truncate">{p}</span></Button>)}
-      </div> : dialog === 'delete' ? <p className="break-all">{draft.text}</p> :
-        <div className="space-y-3">
-          <Select aria-label="类型" value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value as Row['category'] })}>
-            <option value="fact">事实</option><option value="instruction">常驻规则</option>
-          </Select>
-          <Textarea value={draft.text} placeholder="输入记忆内容" onChange={e => setDraft({ ...draft, text: e.target.value })} />
-          {draft.topic && <p className="break-all text-xs text-zinc-500">主题 · {draft.topic}</p>}
-        </div>}
-      {warning}
-      <div className="mt-5 flex justify-end gap-2">
-        {dialog === 'edit' && !!draft.memoryId && <Button className="mr-auto" variant="dangerOutline" onClick={() => setDialog('delete')}>删除</Button>}
-        <Button variant="secondary" onClick={() => { setDialog(dialog === 'delete' ? 'edit' : null); setError('') }}>取消</Button>
-        <Button variant={dialog === 'delete' ? 'danger' : 'primary'} disabled={dialog === 'edit' && !draft.text.trim()} onClick={submit}>
-          {dialog === 'project' ? '进入' : dialog === 'delete' ? '确认删除' : '保存'}
-        </Button>
+      setData(result)
+      setError('')
+      setVersion((v) => v + 1)
+      setProject((p) => (p && !result.items.some((row) => row.project === p) ? '*' : p))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [cursor])
+  useEffect(refresh, [refresh])
+  const rows = data?.items
+  const projects = rows?.map((r) => r.project).filter(Boolean) ?? []
+  return (
+    <>
+      <header>
+        <Icon name="layers" className="size-5" />
+        记忆管理
+        <button disabled={busy} onClick={refresh}>
+          <Icon name="refresh" />
+          刷新
+        </button>
+      </header>
+      <div className="layout">
+        <nav aria-label="主导航">
+          {pages.map(([title, icon], index) => (
+            <button
+              key={title}
+              disabled={busy}
+              aria-current={active === index ? 'page' : undefined}
+              onClick={() => {
+                setActive(index)
+                refresh()
+                window.scrollTo(0, 0)
+              }}
+            >
+              <Icon name={icon} />
+              {title}
+            </button>
+          ))}
+        </nav>
+        <main>
+          <div>
+            <h1>{pages[active][0]}</h1>
+            <p className="hint">{pages[active][2]}</p>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          {data && rows && (
+            <>
+              {active !== 5 && <Pager label="项目" cursor={cursor} next={data.nextCursor} change={setCursor} />}
+              {active === 0 && (
+                <Overview
+                  data={data}
+                  open={(p) => {
+                    setProject(p)
+                    setActive(1)
+                    window.scrollTo(0, 0)
+                  }}
+                />
+              )}
+              {active === 1 && (
+                <Memories
+                  projects={projects}
+                  project={project}
+                  choose={setProject}
+                  refresh={refresh}
+                  version={version}
+                />
+              )}
+              {(active === 2 || active === 3) && (
+                <Inspect key={active + '-' + version} debug={active === 2} projects={projects} version={version} />
+              )}
+              {active === 4 && (
+                <Dialogue key={version} projects={rows.filter((r) => r.turns).map((r) => r.project)} />
+              )}
+              {active === 5 && <Backup busy={busy} setBusy={setBusy} refresh={refresh} />}
+            </>
+          )}
+        </main>
       </div>
-    </Modal>
-  </main>
+    </>
+  )
 }
 createRoot(document.getElementById('root')!).render(<Manager />)
