@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use storage::MAX_COUNTER;
 
-const HEADER: &str = "MOSS-MEMORY/1";
+const HEADER: &str = "MOSS-MEMORY/2";
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ROWS: usize = 100_000;
 
@@ -42,9 +42,14 @@ struct Turn {
     request: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
 enum Record {
     Memory(Memory),
+    Entry {
+        memory: Memory,
+        trace: trace::Metadata,
+        history: Vec<trace::Version>,
+    },
     Turn(Turn),
 }
 
@@ -66,7 +71,10 @@ pub fn export(db: &Connection, mut file: impl Write) -> Result<Value> {
     let mut data = format!("{HEADER}\n{high}\n");
     let mut count = 0;
     let mut append = |record: Record| -> Result<()> {
-        count += 1;
+        count += 1 + match &record {
+            Record::Entry { history, .. } => history.len(),
+            _ => 0,
+        };
         data.push_str(&serde_json::to_string(&record)?);
         data.push('\n');
         ensure!(
@@ -76,22 +84,41 @@ pub fn export(db: &Connection, mut file: impl Write) -> Result<Value> {
         Ok(())
     };
     let mut stmt = db.prepare(
-        "SELECT m.id,p,category,body,topic,session,rev,e.data FROM memory m
+        "SELECT m.id,p,category,body,topic,session,rev,e.data,trace FROM memory m
          LEFT JOIN embeddings e USING(id) ORDER BY m.id",
     )?;
     for row in stmt.query_map([], |row| {
-        Ok(Memory {
-            id: row.get(0)?,
-            project: row.get(1)?,
-            category: row.get(2)?,
-            text: row.get(3)?,
-            topic: row.get(4)?,
-            session: row.get(5)?,
-            revision: row.get(6)?,
-            vector: row.get::<_, Option<[u8; 16]>>(7)?.map(schema::decode),
-        })
+        Ok((
+            Memory {
+                id: row.get(0)?,
+                project: row.get(1)?,
+                category: row.get(2)?,
+                text: row.get(3)?,
+                topic: row.get(4)?,
+                session: row.get(5)?,
+                revision: row.get(6)?,
+                vector: row.get::<_, Option<[u8; 16]>>(7)?.map(schema::decode),
+            },
+            row.get::<_, Option<String>>(8)?,
+        ))
     })? {
-        append(Record::Memory(row?))?;
+        let (memory, raw) = row?;
+        let trace = raw
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()?
+            .unwrap_or_default();
+        let mut history = Vec::new();
+        for version in db
+            .prepare_cached("SELECT snapshot FROM history WHERE memory=? ORDER BY seq")?
+            .query_map([memory.id], |row| row.get::<_, String>(0))?
+        {
+            history.push(serde_json::from_str(&version?)?);
+        }
+        append(Record::Entry {
+            memory,
+            trace,
+            history,
+        })?;
     }
     for row in db
         .prepare(&format!("{TURNS} ORDER BY id"))?
@@ -114,6 +141,8 @@ enum SessionMatch {
 pub struct Snapshot {
     high: i64,
     memories: Vec<Memory>,
+    legacy: bool,
+    traces: Vec<(trace::Metadata, Vec<trace::Version>)>,
     turns: Vec<Turn>,
     digest: String,
     projects: usize,
@@ -128,7 +157,11 @@ impl Snapshot {
             .rsplit_once('\n')
             .ok_or(anyhow::anyhow!("BACKUP_CORRUPT"))?;
         let mut lines = rows.split('\n');
-        ensure!(lines.next() == Some(HEADER), "BACKUP_VERSION");
+        let legacy = match lines.next() {
+            Some("MOSS-MEMORY/1") => true,
+            Some(HEADER) => false,
+            _ => anyhow::bail!("BACKUP_VERSION"),
+        };
         ensure!(digest == hex_hash(&data[..=rows.len()]), "BACKUP_CORRUPT");
         let high = lines
             .next()
@@ -139,13 +172,52 @@ impl Snapshot {
         let mut bodies = HashSet::new();
         let mut requests = HashSet::new();
         let mut memories = Vec::new();
+        let mut traces = Vec::new();
+        let mut versions = 0;
         let mut turns = Vec::new();
         let (mut last_memory, mut last_turn) = (0, 0);
         for (index, line) in lines.enumerate() {
-            ensure!(index < MAX_ROWS, "BACKUP_LIMIT");
+            ensure!(index + versions < MAX_ROWS, "BACKUP_LIMIT");
             let record: Record =
                 serde_json::from_str(line).map_err(|_| anyhow::anyhow!("BACKUP_FORMAT"))?;
+            let record = match record {
+                Record::Entry {
+                    memory,
+                    trace,
+                    history,
+                } if !legacy => {
+                    versions += history.len();
+                    ensure!(
+                        index + versions < MAX_ROWS && history.len() <= trace::HISTORY,
+                        "BACKUP_LIMIT"
+                    );
+                    ensure!(
+                        trace.valid() && history.iter().all(trace::Version::valid),
+                        "BACKUP_FORMAT"
+                    );
+                    let mut previous = 0;
+                    for version in &history {
+                        ensure!(
+                            previous < version.revision && version.revision < memory.revision,
+                            "BACKUP_FORMAT"
+                        );
+                        previous = version.revision;
+                        if !version.project.is_empty() {
+                            projects.insert(version.project.clone());
+                        }
+                    }
+                    traces.push((trace, history));
+                    Record::Memory(memory)
+                }
+                Record::Memory(_) if legacy => {
+                    traces.push(Default::default());
+                    record
+                }
+                Record::Turn(_) => record,
+                _ => anyhow::bail!("BACKUP_FORMAT"),
+            };
             let (project, session) = match &record {
+                Record::Entry { .. } => unreachable!(),
                 Record::Memory(m) => (&m.project, &m.session),
                 Record::Turn(t) => (&t.project, &t.session),
             };
@@ -157,6 +229,7 @@ impl Snapshot {
                 projects.insert(project.clone());
             }
             match record {
+                Record::Entry { .. } => unreachable!(),
                 Record::Memory(m) => {
                     ensure!(
                         m.id > last_memory
@@ -194,13 +267,15 @@ impl Snapshot {
         Ok(Self {
             high,
             memories,
+            legacy,
+            traces,
             turns,
             digest: digest.into(),
             projects: projects.len(),
         })
     }
     pub fn preview(&self) -> Value {
-        json!({"memories":self.memories.len(),"turns":self.turns.len(),"projects":self.projects,"digest":self.digest})
+        json!({"memories":self.memories.len(),"versions":self.traces.iter().map(|(_,versions)|versions.len()).sum::<usize>(),"turns":self.turns.len(),"projects":self.projects,"digest":self.digest})
     }
     pub fn merge(self, store: &mut Store, digest: &str) -> Result<Value> {
         ensure!(self.digest == digest, "BACKUP_CHANGED");
@@ -225,7 +300,7 @@ impl Snapshot {
         {
             topics.insert(row?);
         }
-        for m in self.memories {
+        for (m, metadata) in self.memories.into_iter().zip(self.traces) {
             let hash = storage::body_hash(&m.text);
             let existing: Option<bool> = tx
                 .prepare_cached(
@@ -249,25 +324,35 @@ impl Snapshot {
                 conflicts += 1;
                 continue;
             }
-            additions.push((m, hash));
+            additions.push((m, hash, metadata));
         }
         ensure!(
             local_high == 0 || next_id + additions.len() as i64 <= MAX_COUNTER,
             "BACKUP_LIMIT"
         );
-        for (m, hash) in additions {
+        let restored = trace::now();
+        for (m, hash, (mut meta, history)) in additions {
             let (id, revision) = if local_high == 0 {
                 (m.id, m.revision)
             } else {
                 next_id += 1;
-                (next_id, 1)
+                (next_id, if self.legacy { 1 } else { m.revision })
             };
+            meta.restored = Some(restored);
             tx.prepare_cached(
-                "INSERT INTO memory(id,p,category,body,topic,session,rev,hash) VALUES(?,?,?,?,?,?,?,?)",
-            )?.execute(params![id,m.project,m.category,m.text,m.topic,m.session,revision,hash])?;
+                "INSERT INTO memory(id,p,category,body,topic,session,rev,hash,trace) VALUES(?,?,?,?,?,?,?,?,?)",
+            )?.execute(params![id,m.project,m.category,m.text,m.topic,m.session,revision,hash,serde_json::to_string(&meta)?])?;
+            for version in history {
+                tx.prepare_cached("INSERT INTO history(memory,p,snapshot) VALUES(?,?,?)")?
+                    .execute(params![
+                        id,
+                        version.project,
+                        serde_json::to_string(&version)?
+                    ])?;
+            }
             if let Some(vector) = m.vector {
                 tx.prepare_cached("INSERT INTO embeddings(id,data) VALUES(?,?)")?
-                    .execute(params![tx.last_insert_rowid(), schema::encode(vector)])?;
+                    .execute(params![id, schema::encode(vector)])?;
             }
             added += 1;
         }
@@ -407,14 +492,14 @@ mod tests {
         let digest = snapshot.digest.clone();
         assert_eq!(
             snapshot.preview(),
-            json!({"memories":2,"turns":3,"projects":2,"digest":digest})
+            json!({"memories":2,"turns":3,"projects":2,"versions":1,"digest":digest})
         );
         assert_eq!(
             snapshot.merge(&mut db, &digest)?,
             json!({"added":5,"skipped":0,"conflicts":0})
         );
         assert_eq!(db.item(1)?["text"], "local");
-        assert_eq!(db.item(3)?["revision"], 1);
+        assert_eq!(db.item(3)?["revision"], 2);
         assert_eq!(
             db.search("alpha", "", false, "", 1)?["items"][0]["memoryId"],
             3
@@ -575,6 +660,76 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn version_one_has_no_invented_writer_and_version_two_excludes_recalls() -> Result<()> {
+        let line = r#"{"memory":{"id":8,"project":"a","category":"fact","text":"old","topic":"","session":"s","revision":9,"vector":null}}"#;
+        let raw = format!("MOSS-MEMORY/1\n8\n{line}\n");
+        let legacy = format!("{raw}{}", hex_hash(&raw));
+        let snapshot = Snapshot::read(legacy.as_bytes())?;
+        let digest = snapshot.digest.clone();
+        let mut db = Store::open(":memory:")?;
+        snapshot.merge(&mut db, &digest)?;
+        let list = r#"{"op":"list","query":"","cursor":0}"#;
+        let first = db.manage(list, None)?;
+        assert!(first["items"][0]["trace"]["restored"].is_number());
+        assert!(first["items"][0]["trace"]["created"].is_null());
+        db.handle(r#"{"op":"put","projectId":"a","sessionId":"s","category":"fact","text":"new","memoryId":8,"expectedRevision":9}"#)?;
+        db.handle(r#"{"op":"search","query":"private-query","limit":2,"sessionId":"s"}"#)?;
+        db.flush_recalls()?;
+        let mut bytes = Vec::new();
+        assert_eq!(export(&db.db, &mut bytes)?["exported"], 2);
+        assert!(!std::str::from_utf8(&bytes)?.contains("private-query"));
+        let mut fresh = Store::open(":memory:")?;
+        let snapshot = Snapshot::read(&bytes[..])?;
+        let digest = snapshot.digest.clone();
+        assert_eq!(snapshot.merge(&mut fresh, &digest)?["added"], 1);
+        let after = fresh.manage(list, None)?;
+        assert_eq!(
+            after["items"][0]["trace"]["modified"],
+            db.manage(list, None)?["items"][0]["trace"]["modified"]
+        );
+        assert_eq!(
+            Snapshot::read(&bytes[..])?.merge(&mut fresh, &digest)?["skipped"],
+            1
+        );
+        assert_eq!(fresh.manage(list, None)?, after);
+        let history = fresh.manage(r#"{"op":"history","memory":8,"cursor":0}"#, None)?;
+        assert_eq!(history["items"][0]["text"], "old");
+        assert!(history["items"][0]["modified"].is_null());
+        Ok(())
+    }
+    #[test]
+    fn history_projects_are_counted_and_imported_versions_must_be_ordered() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        db.handle(
+            r#"{"op":"put","projectId":"one","sessionId":"s","text":"first","category":"fact"}"#,
+        )?;
+        for (revision, project, text) in [(1, "one", "second"), (2, "", "third")] {
+            db.handle(&json!({"op":"put","projectId":project,"destination":"","sessionId":"s","text":text,"category":"fact","memoryId":1,"expectedRevision":revision}).to_string())?;
+        }
+        let mut file = Vec::new();
+        export(&db.db, &mut file)?;
+        assert_eq!(Snapshot::read(&file[..])?.preview()["projects"], 1);
+        let raw = String::from_utf8(file)?;
+        let mut lines = raw.lines();
+        let prefix = format!("{}\n{}\n", lines.next().unwrap(), lines.next().unwrap());
+        let row: Value = serde_json::from_str(lines.next().unwrap())?;
+        for (path, value) in [
+            ("/entry/history/1/revision", json!(1)),
+            ("/entry/history/1/revision", json!(3)),
+            (
+                "/entry/trace/created/actor",
+                json!({"kind":"manager","caller":"agent:test"}),
+            ),
+        ] {
+            let mut invalid = row.clone();
+            *invalid.pointer_mut(path).unwrap() = value;
+            let data = format!("{prefix}{invalid}\n");
+            let signed = format!("{data}{}", hex_hash(&data));
+            assert!(Snapshot::read(signed.as_bytes()).is_err());
+        }
+        Ok(())
+    }
     #[test]
     fn rejects_invalid_files_before_merge() -> Result<()> {
         let file = String::from_utf8(source()?)?;

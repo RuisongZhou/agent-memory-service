@@ -7,6 +7,15 @@ import kotlinx.serialization.json.put
 
 private const val GLOBAL_ROOT = "mem://global/"
 
+internal fun runtimeContext(caller: String, session: String?, project: String?) = buildJsonObject {
+    put("project", project.orEmpty())
+    put("actor", buildJsonObject {
+        put("kind", if (caller.startsWith("agent:")) "agent" else "runtime")
+        put("caller", caller)
+        if (session != null) put("session", session)
+    })
+}
+
 /**
  * Translates a capability call into a request of the Rust core. [input] already matches the schema,
  * which has no field for another project. The project comes from the call context only.

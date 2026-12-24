@@ -4,10 +4,20 @@ import { Button, Empty, Input, SearchInput, Select, Textarea } from './component
 import { Icon } from './components/icons'
 import { TypeBadge } from './components/memory'
 import { Modal } from './components/Modal'
+import { Detail, labels, time, unknown } from './Trace'
 
-function Editor({ row, projects, close }: { row: Row; projects: string[]; close: (notice?: string) => void }) {
+function Editor({
+  row,
+  projects,
+  close,
+}: {
+  row: Row
+  projects: string[]
+  close: (notice?: string) => void
+}) {
   const [draft, setDraft] = useState(row)
   const [remove, setRemove] = useState(false)
+  const [editing, setEditing] = useState(!row.memoryId)
   const [error, setError] = useState('')
   const [custom, setCustom] = useState(false)
   function submit() {
@@ -27,13 +37,13 @@ function Editor({ row, projects, close }: { row: Row; projects: string[]; close:
     <Modal
       open
       onOpenChange={() => close()}
-      title={remove ? '确认删除这条记忆？' : row.memoryId ? '记忆详情' : '新增记忆'}
+      title={remove ? '确认删除这条记忆？' : !row.memoryId ? '新增记忆' : editing ? '编辑记忆' : '记忆详情'}
       description={
         row.memoryId ? (
           <span className="break-all">
             {scopeName(row.projectId)} · #{row.memoryId} · 版本 {row.revision}
             <br />
-            会话 · {row.sessionId}
+            关联对话的会话 · {row.sessionId}
           </span>
         ) : (
           '选择保存范围和类型。'
@@ -41,7 +51,12 @@ function Editor({ row, projects, close }: { row: Row; projects: string[]; close:
       }
     >
       {remove ? (
-        <p className="body">{row.text}</p>
+        <>
+          <p className="body">{row.text}</p>
+          <p className="warning">旧版本及包含该记忆的召回记录也会删除。</p>
+        </>
+      ) : !editing ? (
+        <Detail row={row} />
       ) : (
         <div className="fields">
           <label>
@@ -127,15 +142,19 @@ function Editor({ row, projects, close }: { row: Row; projects: string[]; close:
             } else close()
           }}
         >
-          取消
+          {remove || editing ? '取消' : '关闭详情'}
         </Button>
-        <Button
-          disabled={!remove && (!draft.text.trim() || (custom && !draft.projectId))}
-          variant={remove ? 'danger' : 'primary'}
-          onClick={submit}
-        >
-          {remove ? '确认删除' : '保存'}
-        </Button>
+        {!remove && !editing ? (
+          <Button onClick={() => setEditing(true)}>编辑</Button>
+        ) : (
+          <Button
+            disabled={!remove && (!draft.text.trim() || (custom && !draft.projectId))}
+            variant={remove ? 'danger' : 'primary'}
+            onClick={submit}
+          >
+            {remove ? '确认删除' : '保存'}
+          </Button>
+        )}
       </div>
     </Modal>
   )
@@ -155,6 +174,8 @@ export function Memories({
   version: number
 }) {
   const [category, setCategory] = useState('')
+  const [source, setSource] = useState('')
+  const [recent, setRecent] = useState(true)
   const [query, setQuery] = useState('')
   const [row, setRow] = useState<Row>()
   const [page, setPage] = useState<Page<Row>>()
@@ -166,6 +187,9 @@ export function Memories({
         op: 'list',
         project: project === '*' ? null : project,
         category: category || null,
+        source: source || null,
+        recent,
+        before: recent && cursor && page ? page.items[page.items.length - 1].trace?.modified?.at : undefined,
         query: query.trim(),
         cursor,
       })
@@ -179,7 +203,7 @@ export function Memories({
     setPage(undefined)
     const timer = setTimeout(() => load(), query ? 180 : 0)
     return () => clearTimeout(timer)
-  }, [project, category, query, version])
+  }, [project, category, query, source, recent, version])
   return (
     <>
       <section className="panel tools">
@@ -201,6 +225,24 @@ export function Memories({
           <option value="">全部类型</option>
           <option value="fact">事实</option>
           <option value="instruction">常驻规则</option>
+        </Select>
+        <Select aria-label="最后写入来源" value={source} onChange={(e) => setSource(e.target.value)}>
+          <option value="">全部来源</option>
+          {Object.entries(labels).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+          <option value="restored">从备份恢复</option>
+          <option value="unknown">升级前写入</option>
+        </Select>
+        <Select
+          aria-label="排序"
+          value={recent ? 'recent' : 'id'}
+          onChange={(e) => setRecent(e.target.value === 'recent')}
+        >
+          <option value="recent">最近写入</option>
+          <option value="id">按编号</option>
         </Select>
         <Button
           onClick={() =>
@@ -227,21 +269,41 @@ export function Memories({
             {page.items.length} 条记忆
           </h2>
           <div className="record headings">
-            <span>正文</span>
-            <span>类型</span>
-            <span>范围</span>
-            <span>主题</span>
-            <span>版本</span>
+            <span>记忆与主题</span>
+            <span>类型与范围</span>
+            <span>最后写入来源</span>
+            <span>时间</span>
+            <span>保留记录中返回</span>
           </div>
           {page.items.map((item) => (
             <button className="record" key={item.memoryId} onClick={() => setRow(item)}>
-              <strong>{item.text}</strong>
-              <span>
+              <div>
+                <strong>{item.text}</strong>
+                <small>
+                  #{item.memoryId} · v{item.revision} {item.topic}
+                </small>
+              </div>
+              <div>
                 <TypeBadge type={item.category} />
-              </span>
-              <span>{scopeName(item.projectId)}</span>
-              <span>{item.topic}</span>
-              <span>v{item.revision}</span>
+                <small>{scopeName(item.projectId)}</small>
+              </div>
+              <div>
+                {item.trace?.modified ? labels[item.trace.modified.actor.kind] : '未记录'}
+                {item.trace?.restored != null && <small>从备份恢复</small>}
+              </div>
+              <div>
+                {item.trace?.modified ? (
+                  <>
+                    修改 {time(item.trace.modified.at)}
+                    <small>{item.trace.created ? '创建 ' + time(item.trace.created.at) : unknown}</small>
+                  </>
+                ) : (
+                  unknown
+                )}
+              </div>
+              <div>
+                返回 {item.returns} 次{item.lastReturn != null && <small>{time(item.lastReturn)}</small>}
+              </div>
             </button>
           ))}
           {!page.items.length && <Empty>当前范围没有匹配的记忆</Empty>}

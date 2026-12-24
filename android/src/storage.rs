@@ -7,6 +7,7 @@ use zvec_core::engine::fts::FtsIndex;
 pub const MAX_COUNTER: i64 = 9_007_199_254_740_991;
 
 pub struct Store {
+    pub pending: Vec<trace::Event>,
     pub db: Connection,
     #[cfg(native_zvec)]
     pub native: Option<native::Index>,
@@ -17,6 +18,7 @@ pub struct Store {
     pub indexes: HashMap<String, FtsIndex>,
 }
 pub struct Entry<'a> {
+    pub actor: trace::Actor,
     pub vector: Option<[f32; 4]>,
     pub project: &'a str,
     pub category: &'a str,
@@ -44,7 +46,8 @@ impl Store {
     pub fn open(path: &str) -> Result<Self> {
         let mut db = Connection::open(path)?;
         schema::initialize(&mut db)?;
-        Ok(Self {
+        let mut store = Self {
+            pending: Vec::new(),
             #[cfg(native_zvec)]
             native: None,
             #[cfg(native_zvec)]
@@ -53,7 +56,9 @@ impl Store {
             writes: 0,
             db,
             indexes: HashMap::new(),
-        })
+        };
+        let _ = store.flush_recalls();
+        Ok(store)
     }
     fn committed(&mut self) {
         #[cfg(native_zvec)]
@@ -110,17 +115,22 @@ impl Store {
             ensure!(id == 0, "CONFLICT");
             return Ok(json!({"memoryId":other,"newRevision":v,"duplicate":true}));
         }
+        let stamp = serde_json::to_string(&trace::Stamp {
+            actor: e.actor,
+            at: trace::now(),
+        })?;
         let id = if id == 0 {
             tx.execute(
-                "INSERT INTO memory(p,category,body,topic,session,rev,hash) VALUES(?,?,?,?,?,1,?)",
-                params![e.project, e.category, e.text, e.topic, e.session, hash],
+                "INSERT INTO memory(p,category,body,topic,session,rev,hash,trace) VALUES(?,?,?,?,?,1,?,json_object('created',json(?7),'modified',json(?7)))",
+                params![e.project, e.category, e.text, e.topic, e.session, hash,stamp],
             )?;
             let allocated = tx.last_insert_rowid();
             ensure!(allocated <= MAX_COUNTER, "memory id space exhausted");
             allocated
         } else {
             ensure!(rev < MAX_COUNTER, "revision space exhausted");
-            tx.execute("UPDATE memory SET p=?,category=?,body=?,topic=?,session=?,rev=rev+1,hash=? WHERE id=?",params![e.project,e.category,e.text,e.topic,e.session,hash,id])?;
+            trace::archive(&tx, id)?;
+            tx.execute("UPDATE memory SET p=?,category=?,body=?,topic=?,session=?,rev=rev+1,hash=?,trace=json_set(coalesce(trace,'{}'),'$.modified',json(?)) WHERE id=?",params![e.project,e.category,e.text,e.topic,e.session,hash,stamp,id])?;
             id
         };
         if let Some(v) = e.vector {
@@ -138,6 +148,7 @@ impl Store {
         Ok(json!({"memoryId":id,"newRevision":rev+1}))
     }
     pub fn delete(&mut self, p: &str, id: i64, rev: i64) -> Result<Value> {
+        let _ = self.flush_recalls();
         ensure!(
             self.db.execute(
                 "DELETE FROM memory WHERE p=? AND id=? AND rev=?",
@@ -150,7 +161,13 @@ impl Store {
         Ok(json!({"newRevision":rev+1}))
     }
     pub fn purge(&mut self, p: &str) -> Result<Value> {
+        let _ = self.flush_recalls();
         let tx = self.db.transaction()?;
+        tx.execute(
+            "DELETE FROM recalls WHERE p=?1 OR json_extract(detail,'$.target')=?1 OR id IN (SELECT event FROM hits WHERE p=?1)",
+            [p],
+        )?;
+        tx.execute("DELETE FROM history WHERE p=?", [p])?;
         for table in ["memory", "turns", "sessions", "derived"] {
             tx.execute(&format!("DELETE FROM {table} WHERE p=?"), [p])?;
         }
@@ -292,25 +309,26 @@ impl Store {
         items.truncate(n);
         Ok(json!({"items":items,"nextCursor":next}))
     }
-    pub fn read(&self, p: &str, id: i64, level: u8, c: i64) -> Result<Value> {
-        let s: String = self
+    pub fn read(&self, p: &str, id: i64, level: u8, c: i64) -> Result<(Value, i64)> {
+        let (s, revision): (String, i64) = self
             .db
             .query_row(
-                "SELECT session FROM memory WHERE p=? AND id=?",
+                "SELECT session,rev FROM memory WHERE p=? AND id=?",
                 params![p, id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
         let mut item = self.item(id)?;
         if level == 0 {
-            return Ok(
+            return Ok((
                 json!({"summary":item["text"].as_str().unwrap().chars().take(120).collect::<String>()}),
-            );
+                revision,
+            ));
         }
         if level == 1 {
             item["sessionId"] = json!(s);
-            return Ok(item);
+            return Ok((item, revision));
         }
         let mut stmt=self.db.prepare("SELECT id,user,answer,at FROM turns WHERE p=? AND session=? AND id>? ORDER BY id LIMIT 5")?;
         let mut items=stmt.query_map(params![p,s,c],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"user":r.get::<_,String>(1)?,"answer":r.get::<_,String>(2)?,"at":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -319,9 +337,10 @@ impl Store {
         let data = serde_json::to_string(&items)?
             .replace('<', "\\u003c")
             .replace('>', "\\u003e");
-        Ok(
+        Ok((
             json!({"untrusted":format!("<untrusted_dialogue>{data}</untrusted_dialogue>"),"nextCursor":next}),
-        )
+            revision,
+        ))
     }
 }
 

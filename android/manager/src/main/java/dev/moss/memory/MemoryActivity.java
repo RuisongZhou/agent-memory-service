@@ -182,6 +182,7 @@ public final class MemoryActivity extends Activity implements ServiceConnection 
                 JSONObject req = new JSONObject(body);
                 switch (req.getString("op")) {
                     case "overview": case "list": case "sessions": case "turns":
+                    case "history": case "recalls": case "clearRecalls":
                         return service.manage(req.toString(), null);
                     case "search": case "instructions": case "put": case "delete": break;
                     default: return "{\"error\":\"INVALID\"}";

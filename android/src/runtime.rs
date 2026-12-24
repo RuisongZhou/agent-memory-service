@@ -13,7 +13,7 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
     _: JClass,
     path: JString,
     input: JString,
-    manager: jni::sys::jboolean,
+    source: JString,
     fd: i32,
 ) -> jstring {
     let mut execute = || -> Result<Value> {
@@ -24,7 +24,7 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
         }
         let raw: String = env.get_string(&input)?.into();
         let store = db.as_mut().unwrap();
-        if manager != 0 {
+        if source.is_null() {
             use std::os::fd::BorrowedFd;
             let file = if fd >= 0 {
                 Some(
@@ -37,7 +37,8 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
             };
             store.manage(&raw, file)
         } else {
-            store.handle(&raw)
+            let context: String = env.get_string(&source)?.into();
+            store.execute(&raw, serde_json::from_str(&context)?)
         }
     };
     let value = execute().unwrap_or_else(|e| {
@@ -55,8 +56,17 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
         .unwrap_or(std::ptr::null_mut())
 }
 #[no_mangle]
+pub extern "system" fn Java_dev_moss_memory_MemoryEngine_saveRecallsNative(_: JNIEnv, _: JClass) {
+    if let Some(store) = DB.lock().unwrap().as_mut() {
+        let _ = store.flush_recalls();
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_dev_moss_memory_MemoryEngine_releaseNative(_: JNIEnv, _: JClass) {
-    *DB.lock().unwrap() = None;
+    if let Some(mut store) = DB.lock().unwrap().take() {
+        let _ = store.flush_recalls();
+    }
     unsafe {
         extern "C" {
             fn mallopt(param: i32, value: i32) -> i32;

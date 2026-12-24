@@ -13,6 +13,7 @@ public final class AgentMemoryService extends Service {
         return out;
     }
 
+    private final String managerSession = "manager-" + java.util.UUID.randomUUID();
     private final IAgentMemoryService.Stub binder = new IAgentMemoryService.Stub() {
         @Override public String manage(String input, ParcelFileDescriptor file) {
             try {
@@ -24,7 +25,7 @@ public final class AgentMemoryService extends Service {
                 if (file != null) try { file.close(); } catch (java.io.IOException ignored) {}
                 throw new SecurityException("invalid manager request");
             }
-            return MemoryEngine.submit(AgentMemoryService.this, input, file != null, true, file);
+            return MemoryEngine.submit(AgentMemoryService.this, input, file != null, null, file);
         }
 
         @Override public Bundle execute(AuthCtx auth, String id, Bundle payload) {
@@ -44,7 +45,12 @@ public final class AgentMemoryService extends Service {
                 req.put("projectId", auth.projectId == null ? "" : auth.projectId);
                 String op = req.optString("op");
                 boolean write = "put".equals(op) || "delete".equals(op) || "purgeProject".equals(op);
-                return result(id, MemoryEngine.run(AgentMemoryService.this, req.toString(), write));
+                int uid = Binder.getCallingUid();
+                boolean manager = "dev.moss.memory.manager".equals(getPackageManager().getNameForUid(uid));
+                JSONObject actor = new JSONObject().put("kind", manager ? "manager" : "binder")
+                    .put("caller", "uid:" + uid).put("session", manager ? managerSession : auth.sessionId);
+                JSONObject source = new JSONObject().put("actor", actor).put("project", req.getString("projectId"));
+                return result(id, MemoryEngine.run(AgentMemoryService.this, req.toString(), write, source.toString()));
             } catch (JSONException e) {
                 return result(id, "{\"error\":\"INVALID\"}");
             }

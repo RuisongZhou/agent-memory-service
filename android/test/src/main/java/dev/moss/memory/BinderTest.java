@@ -36,6 +36,27 @@ public final class BinderTest extends Instrumentation implements ServiceConnecti
         return response.getJSONArray("items").length();
     }
     private final StringBuilder trace = new StringBuilder();
+    private void latency() throws Exception {
+        String project = "latencyFixture";
+        if ("seed".equals(phase)) {
+            check(call(project, "{op:'projects'}").getJSONArray("projects").length() == 0);
+            for (int index = 0; index < 100; index++) {
+                JSONObject response = call(project, "{op:'put',category:'fact',text:'合成星球 " + index + "',vector:[1,2,3,4]}");
+                check(response.getInt("newRevision") == 1);
+            }
+            check(call(project,"{op:'record',user:'synthetic',answer:'answer'}").getBoolean("ack"));
+            return;
+        }
+        for (int warm = 0; warm < 100; warm++) check(count(project) == 10);
+        long[] times = new long[1000];
+        for (int index = 0; index < times.length; index++) {
+            long start = SystemClock.elapsedRealtimeNanos();
+            check(count(project) == 10);
+            times[index] = SystemClock.elapsedRealtimeNanos() - start;
+        }
+        java.util.Arrays.sort(times);
+        trace.append(" n=1000 median_ns=").append(times[499]).append(" p95_ns=").append(times[949]);
+    }
     private void nearest(String p, String scope, int k, long... ids) throws Exception {
         JSONObject reply = call(p, "{op:'vectorSearch',vector:[0,0,0,0],scope:'"+scope+"',limit:"+k+"}");
         engine = reply.getString("mode");
@@ -151,12 +172,13 @@ public final class BinderTest extends Instrumentation implements ServiceConnecti
                 return;
             }
             boolean serviceTest="vectorWrite".equals(phase)||"vectorRestart".equals(phase);
-            check(serviceTest || "write".equals(phase) || "restart".equals(phase));
+            boolean timing = "seed".equals(phase) || "latency".equals(phase);
+            check(timing || serviceTest || "write".equals(phase) || "restart".equals(phase));
             Intent intent = new Intent().setClassName("dev.moss.memory","dev.moss.memory.AgentMemoryService");
             check(getContext().bindService(intent,this,Context.BIND_AUTO_CREATE));
             try {
                 check(ready.await(10, TimeUnit.SECONDS));
-                if (serviceTest) serviceVectors(); else verify();
+                if (timing) latency(); else if (serviceTest) serviceVectors(); else verify();
             } finally { getContext().unbindService(this); }
             result.putString("stream",phase+" PASS "+engine+trace);
             finish(-1,result);

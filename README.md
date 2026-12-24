@@ -33,7 +33,9 @@ For a keyword-only build, skip the Zvec build and run `unset ZVEC_ROOT` before `
 
 Launch **记忆管理** to see totals and per-project counts. In **记忆列表**, filter across projects, search by substring, edit or move a record, or confirm deletion. **检索调试** shows the engine, ranking and scores from the service. **上下文预览** shows effective instructions. **对话记录** groups saved questions and answers by project and session.
 
-Use **备份与恢复** to choose a document through Android. The unencrypted file includes the original dialogue. Keep it private. Preview the counts and confirm a merge to add missing records. Existing records stay in place. See [backup limits and conflict handling](android/README.md#backup-and-merge) before moving between devices.
+Version 0.3.0 shows creation and edit times, verified caller identifiers, a last-writer filter and up to 12 prior versions. Older records have unknown provenance until a new edit is made. **召回记录** shows the calls that returned each memory, including the query and session. Counts cover only retained calls (up to 2,000 over 30 days). They do not establish use by an agent. Clear the local log from this page.
+
+Use **备份与恢复** to choose a document through Android. The unencrypted file includes original dialogue, authorship and history. Recall events and counts stay on the device. Version 1 backups are still readable. Keep it private. Preview the counts and confirm a merge to add missing records. Existing records stay in place. See [backup limits and conflict handling](android/README.md#backup-and-merge) before moving between devices.
 
 On WebView 101 the manager disables animations and transitions to prevent a renderer crash. If the renderer exits, the manager reloads the overview and warns that unsaved edits were lost. Saved records remain available.
 
@@ -129,7 +131,7 @@ Read [Contributing](CONTRIBUTING.md) before opening a pull request. Use a short-
 
 ## Upgrades and license
 
-Back up the database before upgrading. The first open migrates legacy JSON vectors to little-endian FP32. Downgrading requires the original backup. See the [changelog](CHANGELOG.md).
+Back up the database and WAL before upgrading. First open upgrades to schema 3 in a transaction. Version 0.2.0 cannot open schema 3. Downgrading requires the original backup. See the [changelog](CHANGELOG.md).
 
 The [legacy/linux branch](https://github.com/RuisongZhou/agent-memory-service/tree/legacy/linux) preserves the Linux implementation and instructions. Its data directory is incompatible with Android.
 
