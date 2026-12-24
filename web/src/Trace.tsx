@@ -13,14 +13,14 @@ export function time(at: number, full = false) {
   const clock = [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(':')
   return day + ' ' + (full ? clock : clock.slice(0, 5))
 }
-function Attribution({ title, stamp, restored }: { title: string; stamp?: Stamp; restored: boolean }) {
+function Attribution({ title, stamp }: { title: string; stamp?: Stamp }) {
   return (
     <div>
       <b className="mr-2">{title}</b>
       {stamp ? (
         <>
           {time(stamp.at, true)}
-          <Identity actor={stamp.actor} restored={restored} />
+          <Identity actor={stamp.actor} />
         </>
       ) : (
         unknown
@@ -35,18 +35,17 @@ type Version = Pick<Row, 'text' | 'topic' | 'revision' | 'category'> & {
   modified?: Stamp
   restored?: number
 }
-export function VersionCard({ item, restored }: { item: Version; restored: boolean }) {
+export function VersionCard({ item }: { item: Version }) {
   return (
     <section className="previous">
       <b>v{item.revision}</b> · {scopeName(item.project)} · <TypeBadge type={item.category} /> {item.topic}
       <p className="body">{item.text}</p>
-      <Attribution title="写入" stamp={item.modified} restored={restored || item.restored != null} />
+      <Attribution title="写入" stamp={item.modified} />
       {item.restored != null && <small>从备份恢复 · {time(item.restored, true)}</small>}
     </section>
   )
 }
 export function Detail({ row }: { row: Row }) {
-  const restored = row.trace?.restored != null
   const [history, setHistory] = useState<Page<Version>>()
   const [error, setError] = useState('')
   function load(cursor = 0) {
@@ -66,8 +65,8 @@ export function Detail({ row }: { row: Row }) {
         <p className="body">{row.text}</p>
       </div>
       <div className="attribution">
-        <Attribution title="创建" stamp={row.trace?.created} restored={restored} />
-        <Attribution title="最后修改" stamp={row.trace?.modified} restored={restored} />
+        <Attribution title="创建" stamp={row.trace?.created} />
+        <Attribution title="最后修改" stamp={row.trace?.modified} />
         {row.trace?.restored != null && (
           <div>
             从备份恢复 · {time(row.trace.restored, true)}
@@ -84,7 +83,7 @@ export function Detail({ row }: { row: Row }) {
       {error && <p role="alert">{error}</p>}
       {history?.items.length === 0 && <p className="hint">没有保留的旧版本</p>}
       {history?.items.map((item) => (
-        <VersionCard key={item.seq} item={item} restored={restored} />
+        <VersionCard key={item.seq} item={item} />
       ))}
       {history?.nextCursor && (
         <Button variant="secondary" onClick={() => load(history.nextCursor!)}>

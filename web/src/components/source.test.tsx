@@ -35,6 +35,9 @@ test('a row uses the name at the time of writing or falls back to its own identi
     caller: 'android:1',
     app: { packageName: 'example.notes', selfReported: false },
   }
+  const imported = { ...actor, app: { ...actor.app!, imported: true } }
+  const options = renderToStaticMarkup(<SourceOptions items={[imported]} value="" />)
+  expect(options).toContain('来自备份，未经本机核实 · android:1')
   const local = renderToStaticMarkup(<SourceSummary actor={actor} />)
   expect(local).toMatch(/android:1.*example.notes/)
   expect(local).not.toContain('应用显示名')

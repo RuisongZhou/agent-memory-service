@@ -42,17 +42,22 @@ pub struct App {
     #[serde(skip_serializing_if = "Option::is_none")]
     package_name: Option<String>,
     self_reported: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
 }
 
 impl App {
-    fn valid(&self, kind: Kind) -> bool {
-        matches!(kind, Kind::Agent | Kind::Runtime)
-            && (self.name.is_some() || self.package_name.is_some())
+    fn valid(&self, actor: &Actor) -> bool {
+        let kind = actor.kind;
+        (kind == Kind::Agent || (kind == Kind::Runtime && actor.caller.starts_with("android:")))
+            && (self.self_reported || self.package_name.is_some())
             && (!self.self_reported || (kind == Kind::Agent && self.name.is_some()))
             && self.name.as_deref().is_none_or(|name| {
                 !name.is_empty()
                     && name.trim() == name
-                    && name.chars().count() <= 48
+                    && name.encode_utf16().count() <= 48
+                    && !name.contains("  ")
+                    && !name.contains(['\u{115f}', '\u{1160}', '\u{3164}', '\u{ffa0}'])
                     && name
                         .chars()
                         .all(|ch| ch.is_alphanumeric() || " ._-".contains(ch))
@@ -104,6 +109,12 @@ pub struct Version {
 }
 
 impl Stamp {
+    pub fn mark_imported(&mut self) {
+        if let Some(app) = &mut self.actor.app {
+            app.imported = true;
+        }
+    }
+
     fn valid(&self) -> bool {
         (0..=8_640_000_000_000_000).contains(&self.at)
             && valid(&self.actor.caller, 512)
@@ -111,7 +122,7 @@ impl Stamp {
                 .actor
                 .app
                 .as_ref()
-                .is_none_or(|app| app.valid(self.actor.kind))
+                .is_none_or(|app| app.valid(&self.actor))
             && self.actor.session.as_deref().is_none_or(key)
             && match self.actor.kind {
                 Kind::Manager | Kind::Binder => {
@@ -263,6 +274,7 @@ mod tests {
             name: Some(name.into()),
             package_name: Some("example.notes".into()),
             self_reported: true,
+            imported: false,
         });
         source
     }

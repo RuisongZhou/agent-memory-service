@@ -26,9 +26,10 @@ export function SourceOptions({ items, value }: { items: AppSource[]; value: str
         <option value={value}>{value.slice('caller:'.length)}</option>
       )}
       {items.length > 0 && (
-        <optgroup label="按来源标识筛选（显示最近一次写入的名称）">
+        <optgroup label="按来源标识筛选（优先显示本机记录的名称）">
           {items.map(({ caller, app }) => (
             <option key={caller} value={'caller:' + caller}>
+              {app?.imported && '来自备份，未经本机核实 · '}
               {app?.name && app.name + '（' + nameOrigin(app) + '） · '}
               {caller}
               {app?.packageName && ' · ' + app.packageName}
@@ -53,10 +54,11 @@ export function SourceSummary({ actor }: { actor: Actor }) {
   )
 }
 
-export function Identity({ actor, restored = false }: { actor: Actor; restored?: boolean }) {
+export function Identity({ actor }: { actor: Actor }) {
   const { app } = actor
   return (
     <div className="identity">
+      {app?.imported && <small>来自备份，未经本机核实</small>}
       {app?.name && (
         <div>
           <bdi className="text-sm font-medium">{app.name}</bdi> · {nameOrigin(app)}
@@ -64,7 +66,7 @@ export function Identity({ actor, restored = false }: { actor: Actor; restored?:
       )}
       {app?.packageName && (
         <div>
-          {restored ? '包名' : '系统核实的包名'} · <bdi>{app.packageName}</bdi>
+          {app.imported ? '备份中的包名' : '系统核实的包名'} · <bdi>{app.packageName}</bdi>
         </div>
       )}
       <small>

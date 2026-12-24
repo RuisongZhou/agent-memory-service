@@ -169,7 +169,9 @@ impl Store {
                 SELECT json_extract(trace,'$.modified.actor') actor,
                     json_extract(trace,'$.modified.actor.caller') caller,
                     row_number() OVER (PARTITION BY json_extract(trace,'$.modified.actor.caller')
-                        ORDER BY json_extract(trace,'$.modified.at') DESC,id DESC) position
+                        ORDER BY coalesce(json_extract(trace,'$.modified.actor.app.imported'),
+                            json_extract(trace,'$.restored') IS NOT NULL AND json_extract(trace,'$.modified.actor.app') IS NULL),
+                            json_extract(trace,'$.modified.at') DESC,id DESC) position
                 FROM memory WHERE (?1 IS NULL OR p=?1)
                     AND json_extract(trace,'$.modified.actor.kind') IN ('agent','runtime')
             ) SELECT actor FROM writers WHERE position=1 ORDER BY caller LIMIT 101 OFFSET ?2",

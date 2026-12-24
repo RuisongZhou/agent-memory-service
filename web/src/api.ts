@@ -6,7 +6,7 @@ export type AppSource = {
   kind: 'agent' | 'runtime'
   caller: string
   session?: string
-  app?: { name?: string; packageName?: string; selfReported: boolean }
+  app?: { name?: string; packageName?: string; selfReported: boolean; imported?: boolean }
 }
 export type Actor = AppSource | { kind: 'manager' | 'binder'; caller: string; session?: string; app?: never }
 export type Stamp = { at: number; actor: Actor }

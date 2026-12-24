@@ -137,16 +137,21 @@ test('details and versions show their own names and never vouch for identities f
   }
   const detail = renderToStaticMarkup(<Detail row={row} />)
   expect(detail).toMatch(/创建.*旧名.*智能体自报.*系统核实的包名.*example.notes.*最后修改.*新名/)
-  const history = renderToStaticMarkup(<VersionCard item={item} restored={false} />)
+  const history = renderToStaticMarkup(<VersionCard item={item} />)
   expect(history).toMatch(/旧名.*agent:demo/)
   expect(history).not.toContain('新名')
+  const imported = { ...created, actor: { ...actor, app: { ...actor.app!, imported: true } } }
   const restored = renderToStaticMarkup(
-    <Detail row={{ ...row, trace: { created, modified, restored: 3000 } }} />,
+    <Detail row={{ ...row, trace: { created: imported, modified: imported, restored: 3000 } }} />,
   )
   expect(restored).toContain('无法核实备份中的来源信息')
   expect(restored).toContain('example.notes')
   expect(restored).not.toContain('系统核实')
-  expect(renderToStaticMarkup(<VersionCard item={item} restored />)).not.toContain('系统核实')
+  expect(renderToStaticMarkup(<VersionCard item={{ ...item, modified: imported }} />)).not.toContain('系统核实')
+  const edited = renderToStaticMarkup(
+    <Detail row={{ ...row, trace: { created: imported, modified: { ...created, at: 4000 }, restored: 3000 } }} />,
+  )
+  expect(edited).toMatch(/创建.*来自备份.*备份中的包名.*最后修改.*系统核实的包名/)
 })
 
 test('recall cards escape the query and keep returned order', () => {
