@@ -34,8 +34,9 @@ export function Backup({
   return (
     <>
       <section className="panel box">
-        <h2>导出全部数据</h2>
-        <p>保存全局和所有项目的记忆、关联向量及对话记录。</p>
+        <h2>导出记忆与对话</h2>
+        <p>包含所有项目与全局的记忆、写入时间和来源、历史版本、关联向量及对话。不包含召回记录和次数。</p>
+        <p className="hint">文件上限 32 MiB。记忆、历史版本和对话合计最多 10 万条，超限将停止导出。</p>
         <p className="warning">文件未经加密，包含对话原文。请妥善保管，避免存入共享位置。</p>
         <Button disabled={busy} onClick={() => start('export')}>
           导出备份
@@ -43,7 +44,7 @@ export function Backup({
       </section>
       <section className="panel box">
         <h2>从备份合并</h2>
-        <p>选择由本应用导出的可信备份文件，预览后再确认。已有记录全部保留，重复和冲突项都不会写入。</p>
+        <p>兼容 0.2.0 的备份。已有记忆保留本机版本，只有新增记忆会带入历史。旧备份没有原始写入时间和来源。</p>
         <Button variant="secondary" disabled={busy} onClick={() => start('preview')}>
           选择备份文件
         </Button>
@@ -69,10 +70,13 @@ export function Backup({
       >
         {preview && (
           <p>
-            {preview.projects} 个项目 · {preview.memories} 条记忆 · {preview.turns} 条对话
+            {preview.projects} 个项目 · {preview.memories} 条记忆 · {preview.versions} 个旧版本 ·{' '}
+            {preview.turns} 条对话
           </p>
         )}
-        <p className="hint">只添加缺少的记录，不覆盖、不删除本机内容。校验只能发现损坏，请确认文件来源可信。</p>
+        <p className="hint">
+          只添加缺少的记录，不覆盖、不删除本机内容。校验只能发现损坏，请确认文件来源可信。
+        </p>
         <div className="actions">
           <Button variant="secondary" onClick={() => setPreview(undefined)}>
             取消

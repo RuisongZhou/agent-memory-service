@@ -35,13 +35,22 @@ public final class ManagerTest extends Instrumentation implements ServiceConnect
     private void verify(File file) throws Exception {
         check(manage("{op:'overview',cursor:0}", null).getJSONArray("items").length() == 0);
         check(call("{op:'overview',cursor:0}").getString("error").equals("INVALID"));
-        call("{op:'put',category:'fact',text:'合成星球',vector:[0,1,2,3]}").getLong("memoryId");
+        check(manage("{op:'clearRecalls'}", null).getBoolean("ack"));
+        check(call("{op:'recalls',cursor:0}").getString("error").equals("INVALID"));
+        long id=call("{op:'put',category:'fact',text:'合成星球',vector:[0,1,2,3]}").getLong("memoryId");
+        check(call("{op:'put',category:'fact',text:'合成星球',topic:'orbit',memoryId:"+id+",expectedRevision:1}").getInt("newRevision")==2);
+        String history="{op:'history',cursor:0,memory:"+id+"}";
+        check(manage(history,null).getJSONArray("items").getJSONObject(0).getInt("revision")==1);
+        JSONObject row=manage("{op:'list',query:'',cursor:0,source:'manager',recent:true}",null).getJSONArray("items").getJSONObject(0);
+        check(row.getJSONObject("trace").getJSONObject("created").getJSONObject("actor").getString("caller").equals("uid:"+android.os.Process.myUid()));
         check(call("{op:'record',user:'question',answer:'answer',idempotencyKey:'sample'}").getBoolean("ack"));
-        check(manage("{op:'export'}", file).getInt("exported") == 2);
+        check(manage("{op:'export'}", file).getInt("exported") == 3);
         JSONObject preview = manage("{op:'preview'}", file);
+        check(preview.getInt("versions")==1);
         check(preview.getInt("memories") == 1 && preview.getInt("turns") == 1 && preview.getInt("projects") == 1);
         String restore = new JSONObject().put("op", "restore").put("digest", preview.getString("digest")).toString();
         check(call("{op:'purgeProject'}").getBoolean("ack"));
+        check(manage(history,null).getJSONArray("items").length()==0);
         check(manage("{op:'restore',digest:'other'}", file).getString("error").equals("BACKUP_CHANGED"));
         check(manage(restore, file).getInt("added") == 2);
         check(manage(restore, file).getInt("skipped") == 2);
@@ -50,6 +59,10 @@ public final class ManagerTest extends Instrumentation implements ServiceConnect
         check(manage("{op:'turns',project:'managerTest',session:'test',cursor:0}", null).getJSONArray("items").length() == 1);
         check(call("{op:'search',query:'合成星球',limit:1}").getJSONArray("items").length() == 1);
         check(call("{op:'vectorSearch',vector:[0,1,2,3],limit:1}").getJSONArray("items").length() == 1);
+        check(manage("{op:'recalls',cursor:0}",null).getJSONArray("items").length()==0);
+        JSONObject restored=manage("{op:'list',query:'',cursor:0,source:'restored'}",null).getJSONArray("items").getJSONObject(0);
+        check(restored.getInt("returns")==0 && restored.getJSONObject("trace").getLong("restored")>0);
+        check(manage("{op:'history',cursor:0,memory:"+restored.getLong("memoryId")+"}",null).getJSONArray("items").length()==1);
         try (RandomAccessFile local = new RandomAccessFile(file, "rw")) {
             local.setLength(file.length()-1);
             check(manage(restore, file).getString("error").equals("BACKUP_CORRUPT"));

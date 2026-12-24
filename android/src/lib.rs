@@ -8,6 +8,7 @@ mod retrieval;
 mod runtime;
 mod schema;
 mod storage;
+mod trace;
 
 use anyhow::{ensure, Result};
 use serde::Deserialize;
@@ -86,7 +87,7 @@ enum Action {
         cursor: i64,
     },
 }
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, serde::Serialize, Default, Copy, Clone)]
 #[serde(rename_all = "lowercase")]
 enum Scope {
     #[default]
@@ -127,7 +128,21 @@ fn filter(scope: Scope, current: &str, target: Option<String>) -> Result<(String
     })
 }
 impl Store {
+    #[cfg(test)]
     fn handle(&mut self, raw: &str) -> Result<Value> {
+        self.execute(
+            raw,
+            trace::Context {
+                actor: trace::Actor {
+                    kind: trace::Kind::Binder,
+                    caller: "uid:1".into(),
+                    session: Some("test".into()),
+                },
+                project: String::new(),
+            },
+        )
+    }
+    fn execute(&mut self, raw: &str, source: trace::Context) -> Result<Value> {
         let r: Request = serde_json::from_str(raw).map_err(|_| anyhow::anyhow!("INVALID"))?;
         let p = r.project_id.as_str();
         ensure!(key(&r.session_id) && (p.is_empty() || key(p)), "INVALID");
@@ -164,6 +179,7 @@ impl Store {
                         text: text.trim(),
                         topic: &topic,
                         session: &r.session_id,
+                        actor: source.actor,
                     },
                 )
             }
@@ -178,7 +194,17 @@ impl Store {
                 ensure!(!p.is_empty(), "INVALID");
                 self.purge(p)
             }
-            Action::Instructions => self.instructions(p),
+            Action::Instructions => {
+                let result = self.instructions(p)?;
+                source.recall(
+                    self,
+                    "instructions",
+                    "",
+                    (Scope::Auto, p),
+                    &result["instructions"],
+                );
+                Ok(result)
+            }
             Action::Search {
                 query,
                 scope,
@@ -187,7 +213,9 @@ impl Store {
             } => {
                 ensure!(valid(&query, 512) && (1..=20).contains(&limit), "INVALID");
                 let (s, g) = filter(scope, p, target)?;
-                self.search(&query, &s, g, p, limit)
+                let result = self.search(&query, &s, g, p, limit)?;
+                source.recall(self, "search", &query, (scope, &s), &result["items"]);
+                Ok(result)
             }
             #[cfg(native_zvec)]
             Action::VectorSearch {
@@ -201,7 +229,15 @@ impl Store {
                     "INVALID"
                 );
                 let (s, g) = filter(scope, p, target)?;
-                self.vector_search(&vector, &s, g, limit)
+                let result = self.vector_search(&vector, &s, g, limit)?;
+                source.recall(
+                    self,
+                    "vectorSearch",
+                    &json!(vector).to_string(),
+                    (scope, &s),
+                    &result["items"],
+                );
+                Ok(result)
             }
             Action::Projects => self.projects(),
             Action::Browse {
@@ -238,7 +274,23 @@ impl Store {
                 let (root, id) = uri.rsplit_once('/').ok_or(anyhow::anyhow!("INVALID"))?;
                 let id = id.parse::<i64>().map_err(|_| anyhow::anyhow!("INVALID"))?;
                 ensure!(id > 0 && root == storage::root(p), "INVALID");
-                self.read(p, id, level, cursor)
+                let (result, revision) = self.read(p, id, level, cursor)?;
+                let hits = json!([{"memoryId":id,"projectId":p,"revision":revision}]);
+                source.recall(
+                    self,
+                    ["summary", "read", "dialogue"][level as usize],
+                    &uri,
+                    (
+                        if p.is_empty() {
+                            Scope::Global
+                        } else {
+                            Scope::Project
+                        },
+                        p,
+                    ),
+                    &hits,
+                );
+                Ok(result)
             }
         }
     }

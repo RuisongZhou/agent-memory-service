@@ -1,6 +1,7 @@
 // Line icons drawn for this UI on a 24-unit grid; they inherit the text colour.
 
 const PATHS = {
+  history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2',
   chat: 'M4 4h16v13H9l-5 4V4Zm4 5h8m-8 4h5',
   backup: 'M4 15v5h16v-5M12 16V3m-5 5 5-5 5 5',
   plus: 'M12 5v14M5 12h14',

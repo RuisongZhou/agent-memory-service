@@ -5,6 +5,7 @@ import { Icon } from './components/icons'
 import { overview, request, scopeName, type Summary, type Page, type Row } from './api'
 import { Backup } from './Backup'
 import { Memories } from './Memories'
+import { Recalls } from './Trace'
 import './index.css'
 
 const pages = [
@@ -13,6 +14,7 @@ const pages = [
   ['检索调试', 'search', '按服务实际返回的顺序查看事实和分数。'],
   ['上下文预览', 'folder', '查看实际生效的常驻规则。项目规则优先于同主题的全局规则。'],
   ['对话记录', 'chat', '按项目和会话查看已保存的问答，只读。'],
+  ['召回记录', 'history', '只记录服务返回的结果，不代表调用方实际采用。管理界面的调试与预览不计入。'],
   ['备份与恢复', 'backup', '通过系统文件选择器导出或合并本机数据。'],
 ] as const
 
@@ -168,7 +170,8 @@ function Inspect({ projects, debug, version }: { projects: string[]; debug: bool
           {rows.map((item, index) => (
             <article key={item.memoryId}>
               <small className="flex flex-wrap gap-3">
-                <span>#{index + 1}</span><span>{scopeName(item.projectId)}</span>
+                <span>#{index + 1}</span>
+                <span>{scopeName(item.projectId)}</span>
                 {item.topic && <span>主题 · {item.topic}</span>}
                 {debug && <span>分数 · {item.score}</span>}
               </small>
@@ -347,7 +350,7 @@ function Manager() {
           {error && <p role="alert">{error}</p>}
           {data && rows && (
             <>
-              {active !== 5 && <Pager label="项目" cursor={cursor} next={data.nextCursor} change={setCursor} />}
+              {active < 5 && <Pager label="项目" cursor={cursor} next={data.nextCursor} change={setCursor} />}
               {active === 0 && (
                 <Overview
                   data={data}
@@ -368,12 +371,18 @@ function Manager() {
                 />
               )}
               {(active === 2 || active === 3) && (
-                <Inspect key={active + '-' + version} debug={active === 2} projects={projects} version={version} />
+                <Inspect
+                  key={active + '-' + version}
+                  debug={active === 2}
+                  projects={projects}
+                  version={version}
+                />
               )}
               {active === 4 && (
                 <Dialogue key={version} projects={rows.filter((r) => r.turns).map((r) => r.project)} />
               )}
-              {active === 5 && <Backup busy={busy} setBusy={setBusy} refresh={refresh} />}
+              {active === 5 && <Recalls version={version} />}
+              {active === 6 && <Backup busy={busy} setBusy={setBusy} refresh={refresh} />}
             </>
           )}
         </main>

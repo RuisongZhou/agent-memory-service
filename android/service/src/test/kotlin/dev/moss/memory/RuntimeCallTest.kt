@@ -28,6 +28,16 @@ class RuntimeCallTest {
     }
 
     @Test
+    fun provenanceIsSeparateFromPayloadAndKeepsTheCallingProject() {
+        assertNotNull(problem("fact.search", """{"query":"x","limit":5,"callerId":"other"}"""))
+        assertNotNull(problem("memory.add", """{"category":"fact","text":"x","scope":"global","actor":{"kind":"manager"}}"""))
+        assertEquals(json("""{"actor":{"caller":"agent:a","kind":"agent","session":"session"},"project":"project"}"""),
+            runtimeContext("agent:a", "session", "project"))
+        assertEquals(json("""{"actor":{"caller":"guest:1","kind":"runtime"},"project":""}"""),
+            runtimeContext("guest:1", null, null))
+    }
+
+    @Test
     fun theDescriptorOffersOnlyTheAgreedCapabilities() {
         assertEquals(emptyList<Any>(), declaration.isolated.toList())
         assertEquals(

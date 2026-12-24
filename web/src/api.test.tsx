@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, expect, test, vi } from 'vitest'
 import { overview, message, request, save, transfer, type Row } from './api'
 import { Backup } from './Backup'
+import { Detail, RecallCard, type Recall } from './Trace'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -51,6 +52,7 @@ test('warns before export and passes only the confirmed digest to restore', () =
   vi.stubGlobal('Memory', { backup })
   const page = renderToStaticMarkup(<Backup busy={false} setBusy={vi.fn()} refresh={vi.fn()} />)
   expect(page).toMatch(/未经加密，包含对话原文.*导出备份/)
+  expect(page).toContain('不包含召回记录和次数')
   expect(page).not.toContain('确认合并')
   expect(backup).not.toHaveBeenCalled()
   transfer('preview')
@@ -61,4 +63,49 @@ test('warns before export and passes only the confirmed digest to restore', () =
   ])
   expect(message('BACKUP_CHANGED')).toContain('不一致')
   expect(message('UNKNOWN_RESULT')).toContain('核对')
+})
+
+test('old records do not invent dates and merged rows distinguish the original author', () => {
+  const row: Row = {
+    memoryId: 3,
+    category: 'fact',
+    projectId: 'a',
+    revision: 1,
+    topic: '',
+    text: 'first',
+    returns: 0,
+  }
+  const old = renderToStaticMarkup(<Detail row={row} />)
+  expect(old).toContain('升级前写入，未记录')
+  expect(old).not.toContain('1970')
+  const actor = { kind: 'agent' as const, caller: 'agent:demo', session: 'saved' }
+  const stamp = { at: 1700000000000, actor }
+  const restored = renderToStaticMarkup(
+    <Detail row={{ ...row, trace: { created: stamp, modified: stamp, restored: 1800000000000 } }} />,
+  )
+  expect(restored).toContain('从备份恢复')
+  expect(restored).toContain('智能体 · agent:demo')
+  expect(restored).toContain('保留记录中返回 0 次')
+})
+
+test('recall cards escape the query and keep returned order', () => {
+  const event: Recall = {
+    id: 1,
+    at: 1700000000000,
+    actor: { kind: 'runtime', caller: 'guest:1' },
+    project: 'a',
+    operation: 'search',
+    query: '<b>test</b>',
+    scope: 'auto',
+    results: [
+      { id: 5, project: 'a' },
+      { id: 3, project: '' },
+    ],
+  }
+  const card = renderToStaticMarkup(<RecallCard event={event} />)
+  expect(card).toContain('&lt;b&gt;test&lt;/b&gt;')
+  expect(card).toMatch(/返回 2 条.*#5.*#3/)
+  expect(renderToStaticMarkup(<RecallCard event={{ ...event, operation: 'dialogue' }} />)).toContain(
+    '不计次数',
+  )
 })

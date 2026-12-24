@@ -25,7 +25,8 @@ class RuntimeMemoryService : AgentService() {
             return
         }
         val writes = call.capability.retryPolicy != RetryPolicy.READ_ONLY
-        val reply = Json.parseToJsonElement(MemoryEngine.run(this, request.toString(), writes)).jsonObject
+        val source = runtimeContext(call.callerId, call.sessionId, call.projectId)
+        val reply = Json.parseToJsonElement(MemoryEngine.run(this, request.toString(), writes, source.toString())).jsonObject
         when (val error = reply["error"]?.jsonPrimitive?.content) {
             null -> call.complete(reply)
             "INVALID" -> call.fail(ErrorCodes.INVALID_REQUEST, "a value is outside the limits of the memory store", Execution.NOT_STARTED)

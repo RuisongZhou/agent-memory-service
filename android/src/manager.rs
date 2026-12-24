@@ -11,9 +11,22 @@ enum Management {
     List {
         project: Option<String>,
         category: Option<String>,
+        source: Option<String>,
+        #[serde(default)]
+        recent: bool,
+        before: Option<i64>,
         query: String,
         cursor: i64,
     },
+    History {
+        memory: i64,
+        cursor: i64,
+    },
+    Recalls {
+        project: Option<String>,
+        cursor: i64,
+    },
+    ClearRecalls {},
     Sessions {
         project: String,
         cursor: usize,
@@ -48,14 +61,34 @@ impl Store {
             Management::Preview => Ok(backup::Snapshot::read(file()?)?.preview()),
             Management::Restore { digest } => backup::Snapshot::read(file()?)?.merge(self, &digest),
             Management::Overview { cursor } => self.distribution(cursor),
+            Management::History { memory, cursor } => {
+                ensure!(memory > 0 && cursor >= 0, "INVALID");
+                self.history(memory, cursor)
+            }
+            Management::Recalls { project, cursor } => {
+                ensure!(
+                    project.as_deref().is_none_or(valid_project) && cursor >= 0,
+                    "INVALID"
+                );
+                self.flush_recalls()?;
+                self.recalls(project, cursor)
+            }
+            Management::ClearRecalls {} => self.clear_recalls(),
             Management::List {
                 project,
                 category,
+                source,
+                recent,
+                before,
                 query,
                 cursor,
             } => {
                 ensure!(
                     project.as_deref().is_none_or(valid_project)
+                        && source.as_deref().is_none_or(|s| matches!(
+                            s,
+                            "manager" | "agent" | "runtime" | "binder" | "restored" | "unknown"
+                        ))
                         && category
                             .as_deref()
                             .is_none_or(|c| matches!(c, "instruction" | "fact"))
@@ -63,7 +96,15 @@ impl Store {
                         && cursor >= 0,
                     "INVALID"
                 );
-                self.list(project, category, &query, cursor)
+                let _ = self.flush_recalls();
+                self.list(
+                    project,
+                    category,
+                    &query,
+                    cursor,
+                    source,
+                    recent.then_some(before.unwrap_or(-1)),
+                )
             }
             Management::Sessions { project, cursor } => {
                 ensure!(valid_project(&project), "INVALID");
@@ -118,26 +159,69 @@ impl Store {
         category: Option<String>,
         query: &str,
         cursor: i64,
+        source: Option<String>,
+        before: Option<i64>,
     ) -> Result<Value> {
-        let mut stmt = self.db.prepare(
-            "SELECT id,p,category,body,topic,session,rev FROM memory
-             WHERE id>?1 AND (?2 IS NULL OR p=?2) AND (?3 IS NULL OR category=?3)
-             AND instr(lower(body),lower(?4))>0 ORDER BY id LIMIT 11",
-        )?;
-        let rows = stmt
-            .query_map(params![cursor, project, category, query], |row| {
-                Ok(json!({
-                    "memoryId": row.get::<_,i64>(0)?,
-                    "projectId":row.get::<_,String>(1)?,
-                    "category":row.get::<_,String>(2)?,
-                    "text":row.get::<_,String>(3)?,
-                    "topic":row.get::<_,String>(4)?,
-                    "sessionId":row.get::<_,String>(5)?,
-                    "revision":row.get::<_,i64>(6)?
-                }))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(page(rows, 10, |last| last["memoryId"].clone()))
+        let (position, order) = if before.is_some() {
+            (
+                "(?5=0 OR (coalesce(json_extract(trace,'$.modified.at'),-1),id)<(?6,?5))",
+                "coalesce(json_extract(trace,'$.modified.at'),-1) DESC,id DESC",
+            )
+        } else {
+            ("id>?5 AND ?6 IS NULL", "id")
+        };
+        let mut stmt = self.db.prepare(&format!(
+            "SELECT id,p,category,body,topic,session,rev,trace,
+            (SELECT count(*) FROM hits JOIN recalls ON event=recalls.id WHERE memory=m.id AND json_extract(detail,'$.operation')<>'dialogue'),
+            (SELECT at FROM hits JOIN recalls ON event=recalls.id WHERE memory=m.id AND json_extract(detail,'$.operation')<>'dialogue' ORDER BY event DESC LIMIT 1)
+             FROM memory m WHERE (?1 IS NULL OR p=?1) AND (?2 IS NULL OR category=?2)
+             AND instr(lower(body),lower(?3))>0
+             AND (?4 IS NULL OR (?4='restored' AND json_extract(trace,'$.restored') IS NOT NULL)
+              OR ?4=coalesce(json_extract(trace,'$.modified.actor.kind'),'unknown')) AND {position} ORDER BY {order} LIMIT 11"
+        ))?;
+        let mut items = Vec::new();
+        let mut rows = stmt.query(params![project, category, query, source, cursor, before])?;
+        while let Some(row) = rows.next()? {
+            let metadata = row
+                .get::<_, Option<String>>(7)?
+                .map(|raw| serde_json::from_str::<Value>(&raw))
+                .transpose()?;
+            items.push(json!({
+                "trace":metadata,"returns":row.get::<_,i64>(8)?,"lastReturn":row.get::<_,Option<i64>>(9)?,
+                "memoryId":row.get::<_,i64>(0)?,"projectId":row.get::<_,String>(1)?,
+                "category":row.get::<_,String>(2)?,"text":row.get::<_,String>(3)?,
+                "topic":row.get::<_,String>(4)?,"sessionId":row.get::<_,String>(5)?,
+                "revision":row.get::<_,i64>(6)?
+            }));
+        }
+        Ok(page(items, 10, |last| last["memoryId"].clone()))
+    }
+
+    fn history(&self, memory: i64, cursor: i64) -> Result<Value> {
+        let mut stmt=self.db.prepare("SELECT seq,snapshot FROM history WHERE memory=?1 AND (?2=0 OR seq<?2) ORDER BY seq DESC LIMIT 4")?;
+        let mut rows = Vec::new();
+        for row in stmt.query_map(params![memory, cursor], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (seq, raw) = row?;
+            let mut item: Value = serde_json::from_str(&raw)?;
+            item["seq"] = json!(seq);
+            rows.push(item);
+        }
+        Ok(page(rows, 3, |last| last["seq"].clone()))
+    }
+    fn recalls(&self, project: Option<String>, cursor: i64) -> Result<Value> {
+        let mut stmt=self.db.prepare("SELECT id,at,p,detail FROM recalls WHERE (?1 IS NULL OR p=?1) AND (?2=0 OR id<?2) ORDER BY id DESC LIMIT 11")?;
+        let mut rows = Vec::new();
+        let mut events = stmt.query(params![project, cursor])?;
+        while let Some(row) = events.next()? {
+            let mut item: Value = serde_json::from_str(row.get_ref(3)?.as_str()?)?;
+            item["id"] = json!(row.get::<_, i64>(0)?);
+            item["at"] = json!(row.get::<_, i64>(1)?);
+            item["project"] = json!(row.get::<_, String>(2)?);
+            rows.push(item);
+        }
+        Ok(page(rows, 10, |last| last["id"].clone()))
     }
 
     fn sessions(&self, project: &str, cursor: usize) -> Result<Value> {

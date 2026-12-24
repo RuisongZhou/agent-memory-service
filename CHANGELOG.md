@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Android 0.3.0 (3) adds creation and edit times, caller and session provenance, recent ordering, source filters and twelve previous versions per memory. The manager also shows local return counts, last returns and a clearable 30-day log capped at 2,000 calls. The runtime capability contract is unchanged.
+- Before installing both APKs in place with the original key, preserve a consistent database backup including its WAL. Schema 3 upgrades in one transaction without backdating old records. Version 0.2.0 refuses the new schema. Downgrading requires the old database.
+- Backup format 2 includes times, original sources and retained versions, excluding recall logs and counts. Format 2 keeps revision numbers when assigning fresh IDs. Imports still accept format 1 with the previous allocation rules. The plaintext snapshot limit is 32 MiB and 100,000 records including history.
+
+## Android 0.2.0
+
 - Android 0.2.0 (2) restores the manager overview, cross-project list, search diagnostics, effective instructions and dialogue browser. Export and merge versioned backups through the Android document picker. The file contains plaintext dialogue. A fresh store keeps source IDs and revisions. Merging into an existing memory store gives new records fresh IDs and revision 1.
 - Back up the database, then install the service followed by the manager in place with the existing signing key. Keep schema 2. The six runtime capabilities are unchanged. Only the matching manager can call the new Binder method. Legacy desktop backups are incompatible.
 

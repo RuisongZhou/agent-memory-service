@@ -18,19 +18,35 @@ pub fn initialize(db: &mut Connection) -> Result<()> {
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE;",
     )?;
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version == 2 {
+    if version == 3 {
         return Ok(());
     }
-    ensure!(matches!(version, 0 | 1), "unsupported schema");
+    ensure!(matches!(version, 0..=2), "unsupported schema");
     let tx = db.transaction()?;
     if version == 0 {
         create(&tx)?;
     }
-    tx.execute_batch(
-        "ALTER TABLE turns ADD COLUMN request TEXT;
-        CREATE UNIQUE INDEX turn_request ON turns(request);
-        PRAGMA user_version=2;",
-    )?;
+    if version < 2 {
+        tx.execute_batch(
+            "ALTER TABLE turns ADD COLUMN request TEXT;
+        CREATE UNIQUE INDEX turn_request ON turns(request);",
+        )?;
+    }
+    tx.execute_batch("
+        ALTER TABLE memory ADD COLUMN trace TEXT;
+        CREATE INDEX recent ON memory(coalesce(json_extract(trace,'$.modified.at'),-1) DESC,id DESC);
+        CREATE TABLE history(seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL, p TEXT NOT NULL, snapshot TEXT NOT NULL);
+        CREATE INDEX versions ON history(memory,seq);
+        CREATE TABLE recalls(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, p TEXT NOT NULL, detail TEXT NOT NULL);
+        CREATE INDEX expiry ON recalls(at);
+        CREATE TABLE hits(event INTEGER NOT NULL, memory INTEGER NOT NULL, p TEXT NOT NULL, PRIMARY KEY(event,memory)) WITHOUT ROWID;
+        CREATE INDEX returned ON hits(memory,event);
+        CREATE TRIGGER remove_hits AFTER DELETE ON recalls BEGIN DELETE FROM hits WHERE event=old.id; END;
+        CREATE TRIGGER remove_trace AFTER DELETE ON memory BEGIN
+            DELETE FROM history WHERE memory=old.id;
+            DELETE FROM recalls WHERE id IN (SELECT event FROM hits WHERE memory=old.id);
+        END;
+        PRAGMA user_version=3;")?;
     tx.commit()?;
     Ok(())
 }
@@ -146,6 +162,33 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn schema_two_retries_without_partial_changes() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        let tx = db.transaction()?;
+        create(&tx)?;
+        tx.execute_batch(
+            "ALTER TABLE turns ADD COLUMN request TEXT;
+          CREATE UNIQUE INDEX turn_request ON turns(request);
+          PRAGMA user_version=2;
+          INSERT INTO memory VALUES(12,'atlas','fact','body','topic','s',9,'hash');
+          INSERT INTO embeddings VALUES(12,zeroblob(16));
+          INSERT INTO turns VALUES(7,'atlas','s','q','a',42,'key');
+          CREATE TABLE hits(dummy);",
+        )?;
+        tx.commit()?;
+        assert!(initialize(&mut db).is_err());
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))?,
+            2
+        );
+        assert!(db.prepare("SELECT trace FROM memory").is_err());
+        db.execute("DROP TABLE hits", [])?;
+        initialize(&mut db)?;
+        initialize(&mut db)?;
+        assert!(db.query_row("SELECT rev=9 AND trace IS NULL AND length(data)=16 AND request='key' FROM memory JOIN embeddings USING(id) CROSS JOIN turns WHERE memory.id=12",[],|row|row.get::<_,bool>(0))?);
+        Ok(())
+    }
+    #[test]
     fn version_1_keeps_its_turns() -> Result<()> {
         let mut db = Connection::open_in_memory()?;
         let tx = db.transaction()?;
@@ -162,7 +205,7 @@ mod tests {
         assert_eq!(db.query_row(kept, [], |r| r.get::<_, u32>(0))?, 2);
         assert_eq!(
             db.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?,
-            2
+            3
         );
         Ok(())
     }
