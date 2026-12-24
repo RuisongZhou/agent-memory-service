@@ -4,6 +4,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use zvec_core::engine::fts::FtsIndex;
 
+pub const MAX_COUNTER: i64 = 9_007_199_254_740_991;
+
 pub struct Store {
     pub db: Connection,
     #[cfg(native_zvec)]
@@ -21,6 +23,15 @@ pub struct Entry<'a> {
     pub text: &'a str,
     pub topic: &'a str,
     pub session: &'a str,
+}
+pub fn body_hash(text: &str) -> String {
+    hex_hash(
+        &text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase(),
+    )
 }
 pub fn root(p: &str) -> String {
     if p.is_empty() {
@@ -59,13 +70,7 @@ impl Store {
         self.background_sync();
     }
     pub fn put(&mut self, p: &str, id: i64, rev: i64, e: Entry) -> Result<Value> {
-        let hash = hex_hash(
-            &e.text
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase(),
-        );
+        let hash = body_hash(e.text);
         let tx = self.db.transaction()?;
         let fts_changed = if id != 0 {
             let current = tx
@@ -110,8 +115,11 @@ impl Store {
                 "INSERT INTO memory(p,category,body,topic,session,rev,hash) VALUES(?,?,?,?,?,1,?)",
                 params![e.project, e.category, e.text, e.topic, e.session, hash],
             )?;
-            tx.last_insert_rowid()
+            let allocated = tx.last_insert_rowid();
+            ensure!(allocated <= MAX_COUNTER, "memory id space exhausted");
+            allocated
         } else {
+            ensure!(rev < MAX_COUNTER, "revision space exhausted");
             tx.execute("UPDATE memory SET p=?,category=?,body=?,topic=?,session=?,rev=rev+1,hash=? WHERE id=?",params![e.project,e.category,e.text,e.topic,e.session,hash,id])?;
             id
         };

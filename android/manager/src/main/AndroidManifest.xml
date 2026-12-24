@@ -4,6 +4,7 @@
     <application android:allowBackup="false" android:label="记忆管理"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="dev.moss.memory.MemoryActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

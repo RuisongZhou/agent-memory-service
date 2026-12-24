@@ -14,6 +14,19 @@ public final class AgentMemoryService extends Service {
     }
 
     private final IAgentMemoryService.Stub binder = new IAgentMemoryService.Stub() {
+        @Override public String manage(String input, ParcelFileDescriptor file) {
+            try {
+                enforceCallingPermission("dev.moss.memory.BIND", "signature required");
+                if (Binder.getCallingUid() != getPackageManager().getPackageUid("dev.moss.memory.manager", 0))
+                    throw new SecurityException("manager required");
+                if (input == null || input.length() > 4096) throw new IllegalArgumentException("payload");
+            } catch (android.content.pm.PackageManager.NameNotFoundException | RuntimeException e) {
+                if (file != null) try { file.close(); } catch (java.io.IOException ignored) {}
+                throw new SecurityException("invalid manager request");
+            }
+            return MemoryEngine.submit(AgentMemoryService.this, input, file != null, true, file);
+        }
+
         @Override public Bundle execute(AuthCtx auth, String id, Bundle payload) {
             enforceCallingPermission("dev.moss.memory.BIND", "signature required");
             if (auth == null || auth.uid != Binder.getCallingUid())
