@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "uri",
+    "view"
+  ],
+  "properties": {
+    "uri": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "搜索结果或规则中的 uri"
+    },
+    "view": {
+      "type": "string",
+      "enum": [
+        "summary",
+        "detail",
+        "dialogue"
+      ],
+      "description": "summary 为前 120 个字符，detail 为含 sessionId 的详情，dialogue 为来源会话的问答，每页最多四条"
+    },
+    "cursor": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "问答的续读位置，取上一页的 nextCursor"
+    }
+  }
+}

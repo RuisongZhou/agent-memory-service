@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="dev.moss.memory.BIND"/>
-    <queries><package android:name="dev.moss.memory"/></queries>
+    <uses-permission android:name="com.kylinos.ai.memory.BIND"/>
+    <queries><package android:name="com.kylinos.ai.memory"/></queries>
     <application/>
-    <instrumentation android:name="dev.moss.memory.BinderTest" android:targetPackage="dev.moss.memory.tests"/>
-    <instrumentation android:name="dev.moss.memory.ManagerTest" android:targetPackage="dev.moss.memory.manager"/>
+    <instrumentation android:name="com.kylinos.ai.memory.tests.BinderTest" android:targetPackage="com.kylinos.ai.memory.tests"/>
+    <instrumentation android:name="com.kylinos.ai.memory.tests.ManagerTest" android:targetPackage="com.kylinos.ai.memory.manager"/>
 </manifest>

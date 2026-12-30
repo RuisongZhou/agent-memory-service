@@ -5,7 +5,7 @@
 #define CHECK(expr) do { if (!(expr)) { failure = __LINE__; goto cleanup; } } while (0)
 #define OK(expr) CHECK((expr) == ZVEC_OK)
 
-JNIEXPORT jint JNICALL Java_dev_moss_memory_BinderTest_vectors(
+JNIEXPORT jint JNICALL Java_com_kylinos_ai_memory_tests_BinderTest_vectors(
         JNIEnv *env, jclass clazz, jstring directory) {
     (void)clazz;
     const char *path = (*env)->GetStringUTFChars(env, directory, NULL);

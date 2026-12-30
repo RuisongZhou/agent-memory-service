@@ -99,7 +99,7 @@ const operations = {
   vectorSearch: '向量检索',
   instructions: '加载常驻规则',
   summary: '读取摘要',
-  read: '读取记忆',
+  detail: '读取详情',
   dialogue: '读取关联对话',
 }
 export type Recall = {

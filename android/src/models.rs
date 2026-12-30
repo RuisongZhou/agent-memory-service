@@ -9,7 +9,7 @@ pub trait Embeddings: Send + Sync {
 }
 
 pub struct Turn {
-    pub user: String,
+    pub question: String,
     pub answer: String,
 }
 

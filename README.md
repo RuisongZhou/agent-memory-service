@@ -12,7 +12,7 @@ Neither APK requests network access. The service runs without model inference. N
 
 ### Build and install
 
-The main branch targets ARM64 Android (minimum API 34 (Android 14), target API 36). The APK scripts use an external toolchain on Apple Silicon. Follow the [ARM64 setup guide](android/README.md#build-and-verify) to prepare the SDK, NDK r27c, JDK 17, CMake, Ninja and Node.js 22.12+. Set `V` to the toolchain directory using a path without spaces and `ANDROID_HOME` to an Android SDK. Clone [agent-runtime-service](https://github.com/RuisongZhou/agent-runtime-service) next to this repository, since the build uses its Service SDK. Install Rust via rustup and put `adb` on your `PATH`.
+The main branch targets ARM64 Android (minimum API 34 (Android 14), target API 36). The APK scripts use an external toolchain on Apple Silicon. Follow the [ARM64 setup guide](android/README.md#build-and-verify) to prepare the SDK, NDK r27c, JDK 17, CMake, Ninja and Node.js 22.12+. Set `V` to the toolchain directory using a path without spaces and `ANDROID_HOME` to an Android SDK. Clone [agent-runtime-service](https://github.com/RuisongZhou/agent-runtime-service) next to this repository, since the build uses its Service SDK 0.8.0. Install Rust via rustup and put `adb` on your `PATH`.
 
 Run these commands from the repository root with one test device connected.
 
@@ -24,7 +24,7 @@ make apk
 
 adb install -r "$V/cache/ams/service.apk"
 adb install -r "$V/cache/ams/manager.apk"
-adb shell am start -n dev.moss.memory.manager/dev.moss.memory.MemoryActivity
+adb shell am start -n com.kylinos.ai.memory.manager/com.kylinos.ai.memory.manager.MemoryActivity
 ```
 
 For a keyword-only build, skip the Zvec build and run `unset ZVEC_ROOT` before `make apk`. The service then uses the Rust Jieba BM25 implementation and omits `vectorSearch`.
@@ -33,7 +33,7 @@ For a keyword-only build, skip the Zvec build and run `unset ZVEC_ROOT` before `
 
 Launch **记忆管理** to see totals and per-project counts. In **记忆列表**, filter across projects, search by substring, edit or move a record, or confirm deletion. **检索调试** shows the engine, ranking and scores from the service. **上下文预览** shows effective instructions. **对话记录** groups saved questions and answers by project and session.
 
-Version 0.4.0 shows the name recorded at each write or retrieval, including up to 12 earlier versions. Select a last writer by caller ID to distinguish apps with the same name. A paired agent supplies its own name. An app label can also be chosen freely. Check the package and caller ID in the details. Older records keep their original identifiers without guessed names. Build with the Service SDK from agent-runtime-service commit 28f46c6 or later. An older Runtime still works without names.
+The manager shows the name recorded at each write or retrieval, including up to 12 earlier versions. Select a last writer by caller ID to distinguish apps with the same name. A paired agent supplies its own name. An app label can also be chosen freely. Check the package and caller ID in the details. Older records keep their original identifiers without guessed names.
 
 **召回记录** shows the calls that returned each memory, including the query and session. Counts cover only retained calls (up to 2,000 over 30 days). They do not establish use by an agent. Clear the local log from this page.
 
@@ -47,11 +47,11 @@ On WebView 101 the manager disables animations and transitions to prevent a rend
 
 ## Integrate an Android client
 
-Include the [AIDL files](android/service/src/main/aidl/dev/moss/memory/) in the client under the original `dev.moss.memory` package. Sign the client with the service certificate. Declare the `dev.moss.memory.BIND` permission and package visibility as shown in the [manager manifest](android/manager/src/main/AndroidManifest.xml). Bind explicitly to `dev.moss.memory/.AgentMemoryService` with `BIND_AUTO_CREATE`.
+Include the [AIDL files](android/service/src/main/aidl/com/kylinos/ai/memory/) in the client under the original `com.kylinos.ai.memory` package. Sign the client with the service certificate. Declare the `com.kylinos.ai.memory.BIND` permission and package visibility as shown in the [manager manifest](android/manager/src/main/AndroidManifest.xml). Bind explicitly to `com.kylinos.ai.memory/.AgentMemoryService` with `BIND_AUTO_CREATE`.
 
 ### Save and retrieve a fact
 
-In `onServiceConnected`, obtain `api` from `IAgentMemoryService.Stub.asInterface(binder)`. Run this Java snippet on a worker thread. For imports, exception handling and the connection lifecycle, see [BinderTest.java](android/test/src/main/java/dev/moss/memory/BinderTest.java).
+In `onServiceConnected`, obtain `api` from `IMemoryService.Stub.asInterface(binder)`. Run this Java snippet on a worker thread. For imports, exception handling and the connection lifecycle, see [BinderTest.java](android/test/src/main/java/com/kylinos/ai/memory/tests/BinderTest.java).
 
 ```java
 AuthCtx auth = new AuthCtx();
@@ -90,11 +90,13 @@ The service checks the caller UID against Binder. The client supplies `sessionId
 
 The default `scope=auto` includes the current project and global records. Without a project, it searches global records only. Explicit scopes are `global`, `project` and `all`. Only `project` accepts `target`. Search limits range from 1 to 20. See the [Binder contract](android/README.md#binder-contract) for parameters and project cleanup.
 
-## Calls through AgentRuntimeService
+## Calls through Runtime
 
-Agents in virtual machines and other callers can use memories through [AgentRuntimeService](https://github.com/RuisongZhou/agent-runtime-service) under the serviceId `memory`. They can load instructions, search facts, read, add and update memories, and record dialogue, all within the current project and global scope. Searching across projects, deletion and purging stay with the signed Binder interface.
+Agents in virtual machines and other callers can use memories through [Runtime](https://github.com/RuisongZhou/agent-runtime-service) under the serviceId `memory`. They can load instructions, search facts, read, add and update memories, and record dialogue, all within the current project and global scope. Searching across projects, deletion and purging stay with the signed Binder interface.
 
-The Runtime must trust the signing certificate of this service. The caller supplies `projectId` and the Runtime does not verify it, so it does not isolate callers that distrust each other. See the [Android guide](android/README.md#calls-through-agentruntimeservice) for arguments, signing and examples.
+Version 0.5.0 changes both package names. Export from the old manager, merge into the new empty store, then pair and authorize agents again. The service uses Runtime SDK 0.8.0 and SPI 2.0. For example, `memory__read` takes `uri` and `view` (`summary`, `detail` or `dialogue`), and `memory__dialogue_record` takes `question` and `answer`.
+
+The Runtime must trust the signing certificate of this service. The caller supplies `projectId` and the Runtime does not verify it, so it does not isolate callers that distrust each other. See the [Android guide](android/README.md#calls-through-runtime) for arguments, signing and examples.
 
 ## Architecture and consistency
 
@@ -102,8 +104,8 @@ The Runtime must trust the signing certificate of this service. The caller suppl
 flowchart TD
     A["Android client"] -->|"Binder / AIDL"| S["AgentMemoryService"]
     M["记忆管理 · WebView"] -->|"Binder / AIDL"| S
-    G["Agent"] --> T["AgentRuntimeService"]
-    T -->|"IAgentService"| N["RuntimeMemoryService"]
+    G["Agent"] --> T["Runtime"]
+    T -->|"ICapabilityService"| N["RuntimeMemoryService"]
     S -->|"JNI"| R["Rust core"]
     N -->|"JNI"| R
     R --> D[("SQLite WAL")]
@@ -111,12 +113,12 @@ flowchart TD
     R --> V["Zvec Flat/L2"]
 ```
 
-The [Android service](android/service/src/main/java/dev/moss/memory/AgentMemoryService.java) dispatches synchronous Binder calls to a worker thread that enters the [Rust core](android/src/) through JNI. SQLite in WAL mode stores records, turns, original vectors and pending index IDs in app-private storage.
+The [Android service](android/service/src/main/java/com/kylinos/ai/memory/AgentMemoryService.java) dispatches synchronous Binder calls to a worker thread that enters the [Rust core](android/src/) through JNI. SQLite in WAL mode stores records, turns, original vectors and pending index IDs in app-private storage.
 
 - **Read after write.** A single transaction commits the record change and its index updates to a queue. Native indexes flush in batches. Each query synchronizes its index first, and pending updates can replay after restart.
 - **Conflicting edits.** On `CONFLICT`, keep the draft, check the original scope and reload the latest revision before retrying.
 - **Vector invalidation.** Topic edits and scope moves preserve vectors. A text edit without a replacement vector clears the old one. The manager supplies no vectors, so a client must write the replacement.
-- **Dialogue provenance.** Recording a turn does not automatically create long-term facts. Treat L2 dialogue returned by `read` as untrusted data.
+- **Dialogue provenance.** Recording a turn does not automatically create long-term facts. Treat turns returned by `view=dialogue` as untrusted data.
 
 ## Development and testing
 

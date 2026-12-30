@@ -1,16 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <permission android:name="dev.moss.memory.BIND" android:protectionLevel="signature"/>
-    <queries><package android:name="dev.moss.memory.manager"/></queries>
+    <permission android:name="com.kylinos.ai.memory.BIND" android:protectionLevel="signature"/>
+    <queries><package android:name="com.kylinos.ai.memory.manager"/></queries>
     <application android:allowBackup="false">
         <service android:name=".AgentMemoryService" android:exported="true"
-            android:permission="dev.moss.memory.BIND"/>
-        <!-- Only the AgentRuntimeService can bind. Without it installed nobody holds the permission. -->
+            android:permission="com.kylinos.ai.memory.BIND"/>
+        <!-- Only the Runtime can bind. Without it installed nobody holds the permission. -->
         <service android:name=".RuntimeMemoryService" android:exported="true"
-            android:permission="dev.moss.runtime.permission.BIND_AGENT_SERVICE">
+            android:permission="com.kylinos.ai.capability.permission.BIND_CAPABILITY_SERVICE">
             <intent-filter>
-                <action android:name="dev.moss.runtime.action.AGENT_SERVICE"/>
+                <action android:name="com.kylinos.ai.capability.action.CAPABILITY_SERVICE"/>
             </intent-filter>
-            <meta-data android:name="dev.moss.runtime.descriptor" android:value="agent/service.json"/>
+            <meta-data android:name="com.kylinos.ai.capability.descriptor" android:value="capability/service.json"/>
         </service>
     </application>
 </manifest>

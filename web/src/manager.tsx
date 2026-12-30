@@ -185,7 +185,7 @@ function Inspect({ projects, debug, version }: { projects: string[]; debug: bool
   )
 }
 
-type Turn = { id: number; user: string; answer: string; at: number }
+type Turn = { id: number; question: string; answer: string; at: number }
 function Dialogue({ projects }: { projects: string[] }) {
   const [project, setProject] = useState(projects[0])
   const [sessions, setSessions] = useState<Page<{ session: string; count: number }>>()
@@ -267,7 +267,7 @@ function Dialogue({ projects }: { projects: string[] }) {
               <small>{new Date(turn.at * 1000).toLocaleString()}</small>
               <p className="body">
                 <b>用户 · </b>
-                {turn.user}
+                {turn.question}
               </p>
               <p className="body">
                 <b>回答 · </b>

@@ -278,7 +278,7 @@ impl Store {
             .query_map(params![project, session, cursor], |row| {
                 Ok(json!({
                     "id":row.get::<_,i64>(0)?,
-                    "user":row.get::<_,String>(1)?,
+                    "question":row.get::<_,String>(1)?,
                     "answer":row.get::<_,String>(2)?,
                     "at":row.get::<_,i64>(3)?
                 }))
@@ -333,7 +333,7 @@ mod tests {
             db.manage(
                 r#"{"op":"turns","project":"b","session":"s","cursor":0}"#,
                 None
-            )?["items"][0]["user"],
+            )?["items"][0]["question"],
             "question"
         );
         Ok(())

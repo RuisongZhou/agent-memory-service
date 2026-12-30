@@ -425,8 +425,8 @@ mod tests {
             assert_eq!(store.execute(op, context(Kind::Agent))?, result);
             assert!(!result.to_string().contains("agent:test"));
         }
-        for level in 0..3 {
-            let read = json!({"op":"read","uri":"mem://projects/atlas/1","level":level,"projectId":"atlas","sessionId":"s"});
+        for view in ["summary", "detail", "dialogue"] {
+            let read = json!({"op":"read","uri":"mem://projects/atlas/1","view":view,"projectId":"atlas","sessionId":"s"});
             let result = store.execute(&read.to_string(), context(Kind::Agent))?;
             assert!(result.get("trace").is_none());
         }
@@ -434,6 +434,8 @@ mod tests {
         let calls = store.manage(RECALLS, None)?;
         assert_eq!(calls["items"].as_array().unwrap().len(), 5);
         assert_eq!(calls["items"][4]["query"], "alpha");
+        assert_eq!(calls["items"][0]["operation"], "dialogue");
+        assert_eq!(calls["items"][1]["operation"], "detail");
         assert_eq!(calls["items"][2]["operation"], "summary");
         assert_eq!(calls["items"][2]["results"][0]["revision"], 1);
         assert_eq!(calls["items"][3]["results"][0]["id"], 2);

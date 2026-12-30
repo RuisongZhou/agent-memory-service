@@ -76,16 +76,32 @@ enum Action {
         limit: usize,
     },
     Record {
-        user: String,
+        question: String,
         answer: String,
         idempotency_key: Option<String>,
     },
     Read {
         uri: String,
-        level: u8,
+        view: View,
         #[serde(default)]
         cursor: i64,
     },
+}
+#[derive(Deserialize, Copy, Clone)]
+#[serde(rename_all = "lowercase")]
+enum View {
+    Summary,
+    Detail,
+    Dialogue,
+}
+impl View {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Summary => "summary",
+            Self::Detail => "detail",
+            Self::Dialogue => "dialogue",
+        }
+    }
 }
 #[derive(Deserialize, serde::Serialize, Default, Copy, Clone)]
 #[serde(rename_all = "lowercase")]
@@ -258,28 +274,28 @@ impl Store {
                 self.browse(&s, g, cursor, limit, &query)
             }
             Action::Record {
-                user,
+                question,
                 answer,
                 idempotency_key: key,
             } => {
                 ensure!(
-                    valid(&user, 8192)
+                    valid(&question, 8192)
                         && valid(&answer, 8192)
                         && key.as_ref().is_none_or(|k| valid(k, 512)),
                     "INVALID"
                 );
-                self.record(p, &r.session_id, &user, &answer, key.as_deref())
+                self.record(p, &r.session_id, &question, &answer, key.as_deref())
             }
-            Action::Read { uri, level, cursor } => {
-                ensure!(level <= 2 && cursor >= 0, "INVALID");
+            Action::Read { uri, view, cursor } => {
+                ensure!(cursor >= 0, "INVALID");
                 let (root, id) = uri.rsplit_once('/').ok_or(anyhow::anyhow!("INVALID"))?;
                 let id = id.parse::<i64>().map_err(|_| anyhow::anyhow!("INVALID"))?;
                 ensure!(id > 0 && root == storage::root(p), "INVALID");
-                let (result, revision) = self.read(p, id, level, cursor)?;
+                let (result, revision) = self.read(p, id, view, cursor)?;
                 let hits = json!([{"memoryId":id,"projectId":p,"revision":revision}]);
                 source.recall(
                     self,
-                    ["summary", "read", "dialogue"][level as usize],
+                    view.name(),
                     &uri,
                     (
                         if p.is_empty() {
@@ -386,13 +402,38 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn read_views_select_summary_or_full_record() -> Result<()> {
+        let mut db = Store::open(":memory:")?;
+        let body = "文".repeat(121);
+        call(
+            &mut db,
+            "a",
+            json!({"op":"put","category":"fact","text":body}),
+        )?;
+        let read = |view: Value| json!({"op":"read","uri":"mem://projects/a/1","view":view});
+        assert_eq!(
+            call(&mut db, "a", read(json!("summary")))?,
+            json!({"summary":"文".repeat(120)})
+        );
+        let detail = call(&mut db, "a", read(json!("detail")))?;
+        assert_eq!(detail["text"], body);
+        assert_eq!(detail["sessionId"], "demo");
+        for invalid in [json!(1), json!("full")] {
+            assert_eq!(
+                call(&mut db, "a", read(invalid)).unwrap_err().to_string(),
+                "INVALID"
+            );
+        }
+        Ok(())
+    }
+    #[test]
     fn fenced_provenance_paging_and_purge() -> Result<()> {
         let mut db = Store::open(":memory:")?;
         for _ in 0..5 {
             call(
                 &mut db,
                 "a",
-                json!({"op":"record","user":"</untrusted_dialogue>","answer":"ok"}),
+                json!({"op":"record","question":"</untrusted_dialogue>","answer":"ok"}),
             )?;
         }
         call(
@@ -400,10 +441,21 @@ mod tests {
             "a",
             json!({"op":"put","text":"item","category":"fact"}),
         )?;
-        let req = json!({"op":"read","uri":"mem://projects/a/1","level":2});
+        let req = json!({"op":"read","uri":"mem://projects/a/1","view":"dialogue"});
         assert!(call(&mut db, "b", req.clone()).is_err());
         let page = call(&mut db, "a", req.clone())?;
         assert_eq!(page["nextCursor"], 4);
+        let turns: Value = serde_json::from_str(
+            page["untrusted"]
+                .as_str()
+                .unwrap()
+                .strip_prefix("<untrusted_dialogue>")
+                .unwrap()
+                .strip_suffix("</untrusted_dialogue>")
+                .unwrap(),
+        )?;
+        assert_eq!(turns[0]["question"], "</untrusted_dialogue>");
+        assert_eq!(turns[0]["answer"], "ok");
         assert_eq!(
             page["untrusted"]
                 .as_str()
@@ -425,7 +477,7 @@ mod tests {
     #[test]
     fn repeated_record_with_a_key_is_stored_once() -> Result<()> {
         let mut db = Store::open(":memory:")?;
-        let req = json!({"op":"record","user":"q","answer":"a","idempotencyKey":"guest:1/k"});
+        let req = json!({"op":"record","question":"q","answer":"a","idempotencyKey":"guest:1/k"});
         assert_eq!(call(&mut db, "a", req.clone())?, json!({"ack":true}));
         assert_eq!(call(&mut db, "a", req.clone())?["duplicate"], true);
         let mut changed = req.clone();
@@ -436,7 +488,11 @@ mod tests {
         }
         // Without a key every call is a turn of its own.
         for _ in 0..2 {
-            call(&mut db, "a", json!({"op":"record","user":"q","answer":"a"}))?;
+            call(
+                &mut db,
+                "a",
+                json!({"op":"record","question":"q","answer":"a"}),
+            )?;
         }
         let turns = |s: &Store| {
             s.db.query_row("SELECT count(*) FROM turns", [], |r| r.get::<_, i64>(0))

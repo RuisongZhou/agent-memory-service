@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "question",
+    "answer"
+  ],
+  "properties": {
+    "question": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192,
+      "description": "用户提问，不能全为空白，UTF-8 编码后不超过 8192 字节"
+    },
+    "answer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8192,
+      "description": "最终回答，不能全为空白，UTF-8 编码后不超过 8192 字节"
+    }
+  }
+}

@@ -181,7 +181,7 @@ impl Store {
         &mut self,
         p: &str,
         s: &str,
-        user: &str,
+        question: &str,
         answer: &str,
         key: Option<&str>,
     ) -> Result<Value> {
@@ -189,7 +189,7 @@ impl Store {
         let same: Option<bool> = tx
             .query_row(
                 "SELECT p=?2 AND session=?3 AND user=?4 AND answer=?5 FROM turns WHERE request=?1",
-                params![key, p, s, user, answer],
+                params![key, p, s, question, answer],
                 |r| r.get(0),
             )
             .optional()?;
@@ -199,7 +199,7 @@ impl Store {
         }
         tx.execute(
             "INSERT INTO turns(p,session,user,answer,request) VALUES(?,?,?,?,?)",
-            params![p, s, user, answer, key],
+            params![p, s, question, answer, key],
         )?;
         tx.execute(
             "INSERT OR REPLACE INTO sessions VALUES(?,?,unixepoch(),'pending','pending')",
@@ -309,7 +309,7 @@ impl Store {
         items.truncate(n);
         Ok(json!({"items":items,"nextCursor":next}))
     }
-    pub fn read(&self, p: &str, id: i64, level: u8, c: i64) -> Result<(Value, i64)> {
+    pub fn read(&self, p: &str, id: i64, view: View, c: i64) -> Result<(Value, i64)> {
         let (s, revision): (String, i64) = self
             .db
             .query_row(
@@ -320,18 +320,18 @@ impl Store {
             .optional()?
             .ok_or(anyhow::anyhow!("NOT_FOUND"))?;
         let mut item = self.item(id)?;
-        if level == 0 {
+        if matches!(view, View::Summary) {
             return Ok((
                 json!({"summary":item["text"].as_str().unwrap().chars().take(120).collect::<String>()}),
                 revision,
             ));
         }
-        if level == 1 {
+        if matches!(view, View::Detail) {
             item["sessionId"] = json!(s);
             return Ok((item, revision));
         }
         let mut stmt=self.db.prepare("SELECT id,user,answer,at FROM turns WHERE p=? AND session=? AND id>? ORDER BY id LIMIT 5")?;
-        let mut items=stmt.query_map(params![p,s,c],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"user":r.get::<_,String>(1)?,"answer":r.get::<_,String>(2)?,"at":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut items=stmt.query_map(params![p,s,c],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"question":r.get::<_,String>(1)?,"answer":r.get::<_,String>(2)?,"at":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let next = (items.len() > 4).then(|| items[3]["id"].clone());
         items.truncate(4);
         let data = serde_json::to_string(&items)?
