@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.moss.memory.tests"
+    namespace = "com.kylinos.ai.memory.tests"
     enableKotlin = false
     buildFeatures { aidl = true }
     sourceSets["main"].aidl.srcDir("../service/src/main/aidl")

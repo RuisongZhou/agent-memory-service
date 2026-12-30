@@ -11,7 +11,7 @@ work=$(mktemp -d "$TMPDIR/build.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
 cargo build --locked --release --target aarch64-linux-android -p memory-android
-# KEYSTORE selects another key, such as the debug key that signs a local AgentRuntimeService.
+# KEYSTORE selects another key, such as the debug key that signs a local Runtime.
 key="${KEYSTORE:-$out/debug.jks}"
 if [[ ! -f "$key" ]]; then
     keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 3650 -dname CN=LocalDebug

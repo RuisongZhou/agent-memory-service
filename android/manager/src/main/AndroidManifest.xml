@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="dev.moss.memory.BIND"/>
-    <queries><package android:name="dev.moss.memory"/></queries>
+    <uses-permission android:name="com.kylinos.ai.memory.BIND"/>
+    <queries><package android:name="com.kylinos.ai.memory"/></queries>
     <application android:allowBackup="false" android:label="记忆管理"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name="dev.moss.memory.MemoryActivity" android:exported="true"
+        <activity android:name="com.kylinos.ai.memory.manager.MemoryActivity" android:exported="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

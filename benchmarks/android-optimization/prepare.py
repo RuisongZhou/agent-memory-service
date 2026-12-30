@@ -1,6 +1,7 @@
 """Instrument an external snapshot, never the application workspace."""
 import sys,tarfile,os
 from pathlib import Path
+from xml.etree import ElementTree
 here=Path(__file__).resolve().parent
 out=Path(sys.argv[1])
 version,package=sys.argv[2:]
@@ -14,14 +15,15 @@ def change(path,a,b):
     s=p.read_text()
     assert a in s,a
     p.write_text(s.replace(a,b))
+namespace=ElementTree.parse('AndroidManifest.xml').getroot().attrib['package']
 for f in ['AndroidManifest.xml','test/AndroidManifest.xml']:
-    change(f,'dev.moss.memory',package)
-change('AndroidManifest.xml','android:name=".AgentMemoryService"','android:name="dev.moss.memory.AgentMemoryService"')
+    change(f,namespace,package)
+change('AndroidManifest.xml','android:name=".AgentMemoryService"',f'android:name="{namespace}.AgentMemoryService"')
 change('AndroidManifest.xml','<application ','<application android:debuggable="true" ')
-change('test/AndroidManifest.xml',package+'.BinderTest','dev.moss.memory.BinderTest')
+change('test/AndroidManifest.xml',package+'.BinderTest',namespace+'.BinderTest')
 change('test/AndroidManifest.xml','<application/>','<application android:debuggable="true"/>')
-change('java/dev/moss/memory/AgentMemoryService.java','dev.moss.memory.BIND',package+'.BIND')
-change('test/BinderTest.java','setClassName("dev.moss.memory",','setClassName("'+package+'",')
+change(Path('java',*namespace.split('.'),'AgentMemoryService.java'),namespace+'.BIND',package+'.BIND')
+change('test/BinderTest.java',f'setClassName("{namespace}",',f'setClassName("{package}",')
 change('test/BinderTest.java','    private void verify() throws Exception {',(here/'workload.java.inc').read_text()+'\n    private void verify() throws Exception {')
 change('test/BinderTest.java','check(serviceTest ||','check(phase.startsWith("perf") || serviceTest ||')
 change('test/BinderTest.java','if (serviceTest) serviceVectors();','if(phase.startsWith("perf")) measure(); else if (serviceTest) serviceVectors();')

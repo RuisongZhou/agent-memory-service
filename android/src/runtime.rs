@@ -8,7 +8,7 @@ use std::sync::Mutex;
 static DB: Mutex<Option<Store>> = Mutex::new(None);
 
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
+pub extern "system" fn Java_com_kylinos_ai_memory_MemoryEngine_runNative(
     mut env: JNIEnv,
     _: JClass,
     path: JString,
@@ -56,14 +56,17 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_runNative(
         .unwrap_or(std::ptr::null_mut())
 }
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_MemoryEngine_saveRecallsNative(_: JNIEnv, _: JClass) {
+pub extern "system" fn Java_com_kylinos_ai_memory_MemoryEngine_saveRecallsNative(
+    _: JNIEnv,
+    _: JClass,
+) {
     if let Some(store) = DB.lock().unwrap().as_mut() {
         let _ = store.flush_recalls();
     }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_MemoryEngine_releaseNative(_: JNIEnv, _: JClass) {
+pub extern "system" fn Java_com_kylinos_ai_memory_MemoryEngine_releaseNative(_: JNIEnv, _: JClass) {
     if let Some(mut store) = DB.lock().unwrap().take() {
         let _ = store.flush_recalls();
     }
@@ -76,7 +79,7 @@ pub extern "system" fn Java_dev_moss_memory_MemoryEngine_releaseNative(_: JNIEnv
 }
 
 #[no_mangle]
-pub extern "system" fn Java_dev_moss_memory_MemoryEngine_flushNative(_: JNIEnv, _: JClass) {
+pub extern "system" fn Java_com_kylinos_ai_memory_MemoryEngine_flushNative(_: JNIEnv, _: JClass) {
     #[cfg(native_zvec)]
     if let Some(db) = DB.lock().unwrap().as_mut() {
         db.flush_indexes()

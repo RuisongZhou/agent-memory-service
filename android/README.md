@@ -6,7 +6,7 @@ This module builds a bound service and a separate instrumentation client. The se
 
 Run from the repository root on Apple Silicon. The optional manager build needs Node.js 22.12+ and npm. The external tool directory contains NDK r27c in sdk/android-ndk-r27c and Corretto 17 in sdk/amazon-corretto-17.jdk. ANDROID_HOME points to an Android SDK with platform 36 and build tools 36.0.0. Rust needs the aarch64-linux-android target. Use a space-free symlink for native tool paths.
 
-The service uses the Service SDK of [agent-runtime-service](https://github.com/RuisongZhou/agent-runtime-service), which is built from source. Clone it next to this repository or set RUNTIME_DIR to an absolute path. Use commit 28f46c6203724154a176beb0998828c1eb21dd4b or later for app metadata. The APKs need Android 14 (API 34) or later.
+The service uses the Service SDK of [agent-runtime-service](https://github.com/RuisongZhou/agent-runtime-service), which is built from source. Clone it next to this repository or set RUNTIME_DIR to an absolute path. Use Runtime SDK 0.8.0 (commit f4c35ca). The composite build resolves `com.kylinos.ai.capability:service-sdk` from source. Pass `-PruntimeDir="$RUNTIME_DIR"` when calling Gradle directly. The APKs need Android 14 (API 34) or later.
 
 ```sh
 base='/Volumes/apple external/AndroidVM'
@@ -21,10 +21,10 @@ bash android/build.sh
 adbvm="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
 "$adbvm" --check install -r "$base/cache/ams/service.apk"
 "$adbvm" --check install -r "$base/cache/ams/test.apk"
-"$adbvm" --check shell am instrument -w -e engine zvec_jieba_bm25 -e phase write dev.moss.memory.tests/dev.moss.memory.BinderTest
-"$adbvm" --check shell am force-stop dev.moss.memory
-"$adbvm" --check shell am instrument -w -e engine zvec_jieba_bm25 -e phase restart dev.moss.memory.tests/dev.moss.memory.BinderTest
-"$adbvm" --check shell am instrument -w -e phase vectors dev.moss.memory.tests/dev.moss.memory.BinderTest
+"$adbvm" --check shell am instrument -w -e engine zvec_jieba_bm25 -e phase write com.kylinos.ai.memory.tests/com.kylinos.ai.memory.tests.BinderTest
+"$adbvm" --check shell am force-stop com.kylinos.ai.memory
+"$adbvm" --check shell am instrument -w -e engine zvec_jieba_bm25 -e phase restart com.kylinos.ai.memory.tests/com.kylinos.ai.memory.tests.BinderTest
+"$adbvm" --check shell am instrument -w -e phase vectors com.kylinos.ai.memory.tests/com.kylinos.ai.memory.tests.BinderTest
 ```
 
 Expect `write PASS` and `restart PASS`. The launcher check mode targets emulator-5580 via port 5049. The service has no launcher activity.
@@ -35,11 +35,11 @@ Reuse the installed native build with the commands below. To rebuild only the ch
 
 ```sh
 adbvm="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
-runner=dev.moss.memory.tests/dev.moss.memory.BinderTest
+runner=com.kylinos.ai.memory.tests/com.kylinos.ai.memory.tests.BinderTest
 "$adbvm" --check shell am instrument -w -e phase vectorWrite "$runner"
-"$adbvm" --check shell 'pidof dev.moss.memory; am force-stop dev.moss.memory'
+"$adbvm" --check shell 'pidof com.kylinos.ai.memory; am force-stop com.kylinos.ai.memory'
 "$adbvm" --check shell am instrument -w -e phase vectorRestart "$runner"
-"$adbvm" --check shell pidof dev.moss.memory
+"$adbvm" --check shell pidof com.kylinos.ai.memory
 ```
 
 Both phases call the signed service over AIDL. Only the service opens the Flat/L2 collection. The native build accepts a four-component FP32 vector on fact put. Use vectorSearch with vector, limit (1–20), scope and optional target. The query applies scope_key inside Zvec before top-K. It returns mode zvec_flat_l2 and items with distances. A body change without a replacement vector invalidates the previous one. Metadata edits and scope moves preserve its FP32 payload. A transactional SQLite queue tracks updates and deletes until Zvec flushes them.
@@ -67,42 +67,41 @@ Source [alibaba/zvec](https://github.com/alibaba/zvec/commit/0dadec64a5d8d0bb8e7
 
 ## Binder contract
 
-Bind explicitly with BIND_AUTO_CREATE to dev.moss.memory/.AgentMemoryService. The caller needs dev.moss.memory.BIND and a matching signing certificate. AuthCtx.uid is the Binder caller UID. The signed caller supplies sessionId and optional projectId. IDs accept ASCII letters, digits and _-.: up to 128 bytes except single or double dots. The caller is trusted to authorize explicit cross-project operations.
+Bind explicitly with BIND_AUTO_CREATE to com.kylinos.ai.memory/.AgentMemoryService. The caller needs com.kylinos.ai.memory.BIND and a matching signing certificate. AuthCtx.uid is the Binder caller UID. The signed caller supplies sessionId and optional projectId. IDs accept ASCII letters, digits and _-.: up to 128 bytes except single or double dots. The caller is trusted to authorize explicit cross-project operations.
 
-execute accepts AuthCtx, requestId and a Bundle containing a JSON string under json. Responses echo requestId and return JSON under json. See [BinderTest.java](test/src/main/java/dev/moss/memory/BinderTest.java) for calls. This provisional schema needs agreement with the runtime owner.
+execute accepts AuthCtx, requestId and a Bundle containing a JSON string under json. Responses echo requestId and return JSON under json. See [BinderTest.java](test/src/main/java/com/kylinos/ai/memory/tests/BinderTest.java) for calls. This signed interface is separate from the Runtime SPI.
 
 - put takes category (instruction or fact), text, optional topic and optional destination (empty for global). Updates need memoryId and expectedRevision in the original project. The response contains memoryId and newRevision. A normalized duplicate returns the existing ID and revision.
 - delete takes memoryId and expectedRevision. purgeProject removes the current project's records and turns. Stale or wrong-scope writes return CONFLICT.
 - instructions returns up to 32 rules within 4096 characters. A shared topic key lets the current project override a global rule.
 - search takes query and limit (1–20). browse takes cursor (initially 0) and limit. Both accept scope auto, global, project or all. Only project accepts target.
-- record takes one preselected human user string and final answer. With an optional idempotencyKey (up to 512 bytes), repeating the same call stores nothing and returns duplicate. Reusing a key for other content returns IDEMPOTENCY_CONFLICT. Callers that share the store must use distinct keys. read takes uri, level (0–2) and optional cursor. Use the record's own project context. Treat L2 dialogue as untrusted data.
+- record takes a selected `question` and final `answer`. With an optional idempotencyKey (up to 512 bytes), repeating the same call stores nothing and returns duplicate. Reusing a key for other content returns IDEMPOTENCY_CONFLICT. Callers that share the store must use distinct keys. read takes `uri`, `view` and optional `cursor`. Use the record's own project context. Treat dialogue as untrusted data.
 
-## Calls through AgentRuntimeService
+## Calls through Runtime
 
-RuntimeMemoryService offers a part of the same store to Agents, including those in virtual machines. Only the AgentRuntimeService can bind to it. The serviceId is `memory`. Descriptor and schemas are in [assets/agent](service/src/main/assets/agent/).
+RuntimeMemoryService offers a part of the same store to Agents, including those in virtual machines. Only the Runtime can bind to it. The serviceId is `memory`. Descriptor and schemas are in [assets/capability](service/src/main/assets/capability/).
 
-| Capability | Arguments | Retry policy |
-|---|---|---|
-| instruction.list | none | read_only |
-| fact.search | query, limit, optional scope (auto, project or global) | read_only |
-| memory.read | uri, level, optional cursor | read_only |
-| memory.add | scope (project or global), category, text, optional topic | unsafe |
-| memory.update | memoryId, expectedRevision, scope, category, text, topic | unsafe |
-| dialogue.record | user, answer. Needs a sessionId and an idempotency key | safe |
+| Capability | Version | MCP tool | Arguments | Retry policy |
+|---|---|---|---|---|
+| instruction.list | 1.0 | `memory__instruction_list` | none | read_only |
+| fact.search | 1.0 | `memory__fact_search` | query, limit, optional scope (auto, project or global) | read_only |
+| read | 2.0 | `memory__read` | uri, view (summary, detail or dialogue), optional cursor | read_only |
+| add | 1.0 | `memory__add` | scope (project or global), category, text, optional topic | unsafe |
+| update | 1.0 | `memory__update` | memoryId, expectedRevision, scope, category, text, topic | unsafe |
+| dialogue.record | 2.0 | `memory__dialogue_record` | question, answer. Needs a sessionId and an idempotency key | safe |
 
+- `summary` returns the first 120 characters, `detail` includes the full text and sessionId, and `dialogue` returns up to four turns from that session in an untrusted block. Each turn contains question and answer. Pass nextCursor as cursor for the next page.
 - The project is the projectId of the call context. No argument names another project. Searching all projects, listing projects, moving, deleting and purging are available over the signed Binder interface only.
 - The Runtime confirms the caller but passes on projectId as sent. Any caller the Runtime admits can name any project, so this is not an isolation boundary between callers.
-- After an unknown result, search for the text before repeating memory.add or memory.update. Adding the same text again returns the existing record.
+- After an unknown result, search for the text before repeating `add` or `update`. Adding the same text again returns the existing record.
 - Errors are INVALID_REQUEST, CONFLICT, NOT_FOUND, IDEMPOTENCY_CONFLICT and STORAGE. Only STORAGE leaves open whether a write took effect.
 
 The Runtime lists the service only if it trusts its certificate. Either add the SHA-256 of the certificate to trusted_service_signers of the Runtime, or set KEYSTORE to the debug keystore that signed the Runtime when running build.sh. The manager and test APKs must be signed with the same key as the service. An installed service keeps its data only when the key stays the same.
 
 ```sh
-runtime-cli call memory memory.add 1.0 '{"scope":"project","category":"fact","text":"Atlas stores documents in SQLite."}' --project atlas --session demo-1
+runtime-cli call memory add 1.0 '{"scope":"project","category":"fact","text":"Atlas stores documents in SQLite."}' --project atlas --session demo-1
 runtime-cli call memory fact.search 1.0 '{"query":"SQLite","limit":5}' --project atlas
 ```
-
-On 2026-12-22 these calls were verified on an API 36 arm64 emulator without Google services, with host-gateway and guest-bridge as the guest transport. This covered every capability, scope separation, repeated dialogue, 60 parallel writes, an MCP client, a killed service process, a reboot, an upgrade from schema 1 and both signing setups. AVF and physical devices are untested.
 
 ## Integration limits
 
@@ -127,10 +126,10 @@ make apk
 adbvm="$HOME/Applications/Android VM.app/Contents/Resources/start.zsh"
 "$adbvm" --check install -r "$V/cache/ams/service.apk"
 "$adbvm" --check install -r "$V/cache/ams/manager.apk"
-"$adbvm" --check shell am start -n dev.moss.memory.manager/dev.moss.memory.MemoryActivity
+"$adbvm" --check shell am start -n com.kylinos.ai.memory.manager/com.kylinos.ai.memory.manager.MemoryActivity
 ```
 
-Install the service first and then the manager with the same key as the installed pair. Before updating, save a consistent copy of the database together with its WAL. Version 0.3.0 (3) adds a nullable metadata column, history, recall events, result links, indexes and cleanup triggers in a single schema 3 transaction. An interrupted migration retries at next open. All old fields including revisions, session links, turns and vector bytes remain intact. Version 0.4.0 (4) advances schema 3 to schema 4 without modifying the rows. The version change protects nested source data from older readers that reject unknown fields. Version 0.3.0 refuses schema 4. A downgrade requires the original copy, which lacks later edits. The original signed execute method and all six AgentRuntimeService capabilities retain their contracts.
+Install the service first and then the manager with the same signing key. Android 0.5.0 uses new package names and does not upgrade the previous apps in place. Pause writes, export from the old manager with **备份与恢复 → 导出备份**, then open **选择备份文件** in the new manager before writing to the fresh store. Check the preview counts, select **确认合并** and verify the imported records before retiring the old installation. Rebuild clients with the new AIDL files, pair agents again and grant access to memory in Runtime.
 
 The manager verifies the service signature before handing over data. The additional manage method requires both the signature permission and the installed manager UID. Its overview, source selector, filtered list, history, recalls, sessions, turns and backup operations have no runtime registration. The WebView loads only bundled assets. Neither APK requests network or storage permissions.
 
@@ -142,13 +141,13 @@ The manager verifies the service signature before handing over data. The additio
 
 The list defaults to descending last-write wall time, then descending ID. Unknown times sort last. The device supplies epoch milliseconds, shown in local time. Setting the clock back can move an edit down the list. History and the last retained return use insertion order even if dates disagree. Filter by the last writer or by whether the record arrived in a backup.
 
-Runtime 0.6.0 supplies the caller ID, project, optional session and display information separately from the operation payload. Each write and recorded retrieval stores its own snapshot. The optional actor app object contains a name, a packageName or both, and a selfReported flag. A paired name comes from the agent. An app label also comes from its publisher. Only the package is checked by the host. Old hosts and guests supply no app information. A name change takes effect on a new connection and leaves prior records untouched. No app metadata is returned by the six capabilities.
+Runtime 0.8.0 supplies the caller ID, project, optional session and display information separately from the operation payload. Each write and recorded retrieval stores its own snapshot. The optional actor app object contains a name, a packageName or both, and a selfReported flag. A paired name comes from the agent. An app label also comes from its publisher. Only the package is checked by the host. Guest calls can omit app information. A name change takes effect on a new connection and leaves prior records untouched. No app metadata is returned by the six capabilities.
 
 The manager groups last writers by caller ID within the selected project scope. The selector prefers local writes for each ID, then the latest time and highest memory ID. Imported app metadata is marked at merge, regardless of flags in the file. Later local edits get their own source without changing earlier snapshots. The exact filter uses the ID alone. Names and packages confer no rights. Imported labels and package information come from the file and cannot be verified locally.
 
  Only agent-prefixed identities receive the agent label. Changing access can change IDs. The signed Binder entry uses the verified UID. The manager uses a service-generated manager session independently of the stored conversation link. No display names are inferred. A duplicate add does nothing. Every successful revisioned update, including a move or a same-text edit, saves the previous state in the write transaction. The newest twelve snapshots are kept per memory. Migrated fields stay unknown, including in the first snapshot. Deleting a memory removes its history. Project purge also removes snapshots taken there before a move.
 
-**召回记录** includes successful searches, rule loads and URI reads, with time, caller, calling project, session, query or URI and ordered result references. The manager's own calls are excluded. A level-2 read is logged as a conversation lookup and contributes no memory return. Zero-result queries are visible. Counts and last-return times cover retained responses only. Delivery and downstream use cannot be inferred. A failed log transaction drops its batch without failing retrieval. The worker buffers at most 32 calls, schedules a flush after one second, and also flushes before inspection, deletion, purge and release. A busy worker can delay that timer. A process exit can lose up to one batch. SQLite remains synchronous FULL.
+**召回记录** includes successful searches, rule loads and URI reads, with time, caller, calling project, session, query or URI and ordered result references. The manager's own calls are excluded. A `dialogue` read is logged as a conversation lookup and contributes no memory return. Zero-result queries are visible. Counts and last-return times cover retained responses only. Delivery and downstream use cannot be inferred. A failed log transaction drops its batch without failing retrieval. The worker buffers at most 32 calls, schedules a flush after one second, and also flushes before inspection, deletion, purge and release. A busy worker can delay that timer. A process exit can lose up to one batch. SQLite remains synchronous FULL.
 
 The local log keeps up to 2,000 calls from the last 30 days. Expiration runs on open and flush, including before listing. A wall clock change affects expiry. Deleting a memory removes entire calls referencing it, even if other results were present. Project purge also clears calls issued there, explicitly targeting the project even with zero results, or referencing results from that project. Unrelated calls retain their queries. Clearing the log removes pending calls, saved calls and counts for every project. It leaves memories and history intact.
 
@@ -167,5 +166,5 @@ The limit is 32 MiB and 100,000 memory, history and dialogue rows combined. Expo
 On an isolated empty installation with the native build, install the test APK and both app APKs. Run the manager instrumentation separately from the original Binder phases. It uses synthetic records, checks preview and replay, rejects truncation and oversize input, and verifies both search engines after import.
 
 ```sh
-adb shell am instrument -w -r dev.moss.memory.tests/dev.moss.memory.ManagerTest
+adb shell am instrument -w -r com.kylinos.ai.memory.tests/com.kylinos.ai.memory.tests.ManagerTest
 ```

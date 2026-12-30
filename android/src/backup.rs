@@ -591,7 +591,7 @@ mod tests {
         assert_eq!(fresh.item(2)?["text"], "line two");
         assert_eq!(fresh.item(3)?["text"], "line three");
         assert_eq!(watermark(&fresh.db)?, 4);
-        assert!(fresh.read("a", 4, 1, 0).is_err());
+        assert!(fresh.read("a", 4, View::Detail, 0).is_err());
         let mut existing = Store::open(":memory:")?;
         existing.handle(r#"{"op":"put","sessionId":"local","category":"fact","text":"local"}"#)?;
         Snapshot::read(&bytes[..])?.merge(&mut existing, &digest)?;

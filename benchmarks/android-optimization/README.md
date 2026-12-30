@@ -1,6 +1,6 @@
 # AgentMemoryService 写入及检索对照
 
-2026-12-12，Android 16 API 36 ARM64 模拟器，独立签名测试包 dev.moss.optbase 和 dev.moss.optverified。原应用 dev.moss.memory 保持运行，未覆盖其数据库。两组都走实际 Binder、JNI、SQLite WAL 和官方 Zvec。基线为 dfb4bf475fdf353ea341e6ada1f05c9c9992d4c5 加当时工作区的 android、Cargo.toml 与 Cargo.lock。外盘 before/source.tgz 的 SHA-256 为 d64776512be09fd8bddd22833761ba52caf886c7b991308d12e178cdd3af116a。
+2026-12-12，Android 16 API 36 ARM64 模拟器，基线和复验使用独立签名测试包。原应用 保持运行，未覆盖其数据库。两组都走实际 Binder、JNI、SQLite WAL 和官方 Zvec。基线为 dfb4bf475fdf353ea341e6ada1f05c9c9992d4c5 加当时工作区的 android、Cargo.toml 与 Cargo.lock。外盘 before/source.tgz 的 SHA-256 为 d64776512be09fd8bddd22833761ba52caf886c7b991308d12e178cdd3af116a。
 
 ## 同负载结果
 
@@ -54,13 +54,13 @@ stamp=$(date +%s)
 R="$O/run$stamp"
 for spec in 'base before' 'verified after'; do
     read -r name ver <<< "$spec"
-    pkg="dev.moss.trial$stamp$name"
+    pkg="com.kylinos.ai.memory.trial$stamp$name"
     bash "$D/build.sh" "$name$stamp" "$ver" "$pkg"
     mkdir -p "$R/$name"
     for app in service test; do
         "$A" --check install --no-incremental "$O/$name$stamp/apk/$app.apk"
     done
-    "$A" --check shell am instrument -w -e phase perfRun "$pkg.tests/dev.moss.memory.BinderTest" > "$R/$name/perfRun.log"
+    "$A" --check shell am instrument -w -e phase perfRun "$pkg.tests" > "$R/$name/perfRun.log"
     "$A" --check exec-out run-as "$pkg.tests" cat files/queries.tsv > "$R/$name/queries.tsv"
 done
 python3 "$D/analyze.py" "$R"
